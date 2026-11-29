@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 26;
+const SEED_VERSION = 27;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -114,6 +114,7 @@ async function runSeed() {
   if (version < 24) await migrateV24();
   if (version < 25) await migrateV25();
   if (version < 26) await migrateV26();
+  if (version < 27) await migrateV27();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -141,6 +142,48 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
+}
+
+/**
+ * Version 27: Cavalier Senior Living cleanup (see utils/hq/cleanupCavalierV27).
+ * Silver Comet becomes one facility under the Cavalier group; duplicates
+ * merge (their people and history move to the record kept); Ellen Fry sits
+ * at the group level; Melanie Hendricks and Amanda at Silver Comet. What it
+ * did is saved under the "cleanup-cavalier" sync record.
+ */
+async function migrateV27() {
+  try {
+    const HqFacility = require("../models/hqFacilityModel");
+    const { planCavalier } = require("../utils/hq/cleanupCavalierV27");
+    const near = { $or: [{ name: /cavalier|silver\s*comet/i }, { group: /cavalier|silver\s*comet/i }] };
+    const facilities = await HqFacility.find(near).lean();
+    const ids = facilities.map((f) => f._id);
+    const contacts = await HqContact.find({ $or: [{ facilityId: { $in: ids } }, { name: /ellen\s+fry|melanie\s+hendricks|^amanda/i }, { group: /cavalier|silver\s*comet/i }] }).select("name facilityId facilityName group").lean();
+    if (!facilities.length) return; // nothing by those names: nothing to clean up
+    const plan = planCavalier({ facilities, contacts });
+    let groupId = plan.keepGroupId;
+    if (plan.createGroup) groupId = String((await HqFacility.create(plan.createGroup))._id);
+    const target = { group: groupId, silver: plan.silverId };
+    const nameOf = { group: plan.groupName, silver: (facilities.find((f) => String(f._id) === plan.silverId) || {}).name || "Silver Comet" };
+    for (const u of plan.update) await HqFacility.updateOne({ _id: u.id }, { $set: u.set });
+    for (const m of plan.merge) {
+      const to = target[m.to];
+      if (!to) continue;
+      await HqContact.updateMany({ facilityId: m.from }, { $set: { facilityId: to, facilityName: nameOf[m.to], group: plan.groupName } });
+      await HqActivity.updateMany({ facilityId: m.from }, { $set: { facilityId: to } });
+    }
+    for (const c of plan.moveContacts) {
+      const to = target[c.to];
+      if (to) await HqContact.updateOne({ _id: c.id }, { $set: { facilityId: to, facilityName: nameOf[c.to], group: plan.groupName } });
+    }
+    const keep = new Set([groupId, plan.silverId].filter(Boolean).map(String));
+    const remove = plan.remove.filter((x) => !keep.has(String(x)));
+    if (remove.length) await HqFacility.deleteMany({ _id: { $in: remove }, tenantId: null });
+    await HqSync.updateOne({ key: "cleanup-cavalier" }, { $set: { data: { at: new Date(), log: plan.log } } }, { upsert: true });
+    console.log("[hq] Cavalier cleanup:", plan.log.join(" | "));
+  } catch (err) {
+    console.error("[hq] Cavalier cleanup failed:", err.message);
+  }
 }
 
 /**

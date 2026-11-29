@@ -236,6 +236,7 @@ async function view(doc, ctx) {
       return {
         _id: String(p._id),
         title: p.title,
+        seedKey: p.seedKey || null,
         channel: p.channel,
         audience: p.audience,
         weeklyTarget: p.weeklyTarget,

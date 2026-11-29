@@ -109,7 +109,19 @@ function groupTodos({ facilities = [], contacts = [], paid = new Set(), inside =
     const proof = paying.length
       ? `${list(paying)} ${paying.length === 1 ? "uses" : "use"} WiserShifts`
       : `Department heads are in at ${list(dhIn)}`;
-    const base = { refId: String(g._id), name: g.name, proof, others, person: who ? [who.name, who.title].filter(Boolean).join(", ") : "" };
+    const base = {
+      refId: String(g._id),
+      name: g.name,
+      proof,
+      proofKind: paying.length ? "paying" : "department_heads",
+      proofNames: (paying.length ? paying : dhIn).map((f) => f.name),
+      others,
+      person: who ? [who.name, who.title].filter(Boolean).join(", ") : "",
+      contactId: who ? String(who._id) : null,
+      firstName: who ? String(who.name || "").trim().split(/\s+/)[0] : "",
+      phone: who?.phone || "",
+      email: who?.email || "",
+    };
     if (g.nextDate && new Date(g.nextDate) < weekEnd) {
       const late = new Date(g.nextDate) < new Date(now.getTime() - DAY / 2);
       out.push({ ...base, kind: late ? "late" : "due", at: new Date(g.nextDate), title: late ? "Overdue" : "Due this week", detail: g.nextStep || `Talk about the other ${others} buildings` });

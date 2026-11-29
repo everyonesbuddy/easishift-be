@@ -5,12 +5,15 @@ const plan = require("../utils/hq/weekPlan");
 const v24 = require("../utils/hq/playbookChampionsV24");
 
 test("department heads get their own role", () => {
-  for (const t of ["Dietary Manager", "Director of Dining Services", "Food Service Director", "Executive Chef", "Housekeeping Supervisor", "Director of Environmental Services"]) assert.equal(roleFromTitle(t), "dept_head", t);
+  for (const t of ["Dietary Manager", "Director of Dining Services", "Food Service Director", "Executive Chef", "Cook Supervisor"]) assert.equal(roleFromTitle(t), "dietary", t);
+  for (const t of ["Housekeeping Supervisor", "Director of Environmental Services", "Laundry Lead"]) assert.equal(roleFromTitle(t), "housekeeping", t);
+  assert.equal(roleFromTitle("Activities Director"), "dept_head");
   assert.equal(roleFromTitle("Director of Nursing"), "don");
   assert.equal(roleFromTitle("Staffing Coordinator"), "scheduler");
   assert.equal(roleFromTitle("Executive Director"), "executive_director");
   assert.equal(roleFromTitle("Regional Director of Dining"), "regional");
-  assert.deepEqual(CHAMPIONS.sort(), ["dept_head", "don", "scheduler"]);
+  assert.deepEqual([...CHAMPIONS].sort(), ["dept_head", "dietary", "don", "housekeeping", "scheduler"]);
+  assert.match(require("../utils/hq/roles").LABELS.dietary, /\(department head\)$/);
 });
 
 test("calls to department heads: named ones first, then the front desk of other buildings", () => {
@@ -22,7 +25,7 @@ test("calls to department heads: named ones first, then the front desk of other 
     { _id: "f3", name: "Maple House", frontDeskPhone: "555-0300", tier: 2 },
   ];
   const contacts = [
-    { _id: "c1", name: "Dana", title: "Dietary Manager", role: "dept_head", facilityId: "f2", phone: "555-0201" },
+    { _id: "c1", name: "Dana", title: "Dietary Manager", role: "dietary", facilityId: "f2", phone: "555-0201" },
     { _id: "c2", name: "Ann", title: "Director of Nursing", role: "don", facilityId: "f2", phone: "555-0202" },
     { _id: "c3", name: "Ed", title: "Executive Director", role: "executive_director", facilityId: "f3", phone: "555-0301" },
   ];

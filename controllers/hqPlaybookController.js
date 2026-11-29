@@ -173,11 +173,15 @@ async function migrateV24() {
     await HqPlaybookPlay.updateOne({ seedKey: v24.REFERRAL_KEY }, { $setOnInsert: { ...v24.REFERRAL_PLAY, order: last + 1 } }, { upsert: true });
   }
 
-  // Dietary managers, chefs and housekeeping heads filed as "Other" before there was a role for them.
-  const { roleFromTitle } = require("../utils/hq/roles");
+  // Dietary managers, chefs and housekeeping heads filed as "Other" before there were roles for them.
+  const { roleFromTitle, CHAMPIONS } = require("../utils/hq/roles");
   const others = await HqContact.find({ role: "other", title: { $ne: "" } }).select("title").lean();
-  const heads = (others || []).filter((c) => roleFromTitle(c.title) === "dept_head").map((c) => c._id);
-  if (heads.length) await HqContact.updateMany({ _id: { $in: heads } }, { $set: { role: "dept_head" } });
+  const byRole = new Map();
+  for (const c of others || []) {
+    const r = roleFromTitle(c.title);
+    if (r !== "other" && CHAMPIONS.includes(r)) byRole.set(r, [...(byRole.get(r) || []), c._id]);
+  }
+  for (const [role, ids] of byRole) await HqContact.updateMany({ _id: { $in: ids } }, { $set: { role } });
 
   const meta = await HqSync.findOne({ key: "playbook" }).lean();
   const d = meta?.data;

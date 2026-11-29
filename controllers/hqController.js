@@ -21,7 +21,7 @@ const { buildPlays } = require("../utils/hq/plays");
 const { buildContentPlays } = require("../utils/hq/contentPlays");
 const { lastWeeks, dayToDate } = require("../utils/hq/weeks");
 const { linkSignups } = require("../utils/hq/linkSignups");
-const { LABELS, roleFromTitle } = require("../utils/hq/roles");
+const { LABELS, roleFromTitle, CHAMPIONS } = require("../utils/hq/roles");
 const { domainOf } = require("../utils/hq/domain");
 const importCsv = require("../utils/hq/importCsv");
 const klaviyo = require("../utils/hq/klaviyo");
@@ -373,7 +373,7 @@ exports.listContacts = async (req, res, next) => {
       const re = new RegExp(escapeRe(q), "i");
       filter.$or = [{ name: re }, { email: re }, { title: re }, { group: re }, { facilityName: re }];
     }
-    if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "administrator", "don", "regional", "owner"] } : role;
+    if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "administrator", "regional", "owner"] } : role === "champions" ? { $in: CHAMPIONS } : role;
     if (group) filter.group = group;
     if (engaged === "1") {
       const clickers = await HqEmailSignal.find({ humanClicks: { $gt: 0 } }).select("email").lean();

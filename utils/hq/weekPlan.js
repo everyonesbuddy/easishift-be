@@ -14,7 +14,7 @@ const REST_DAYS = { call: 14, email: 30, linkedin: 30 };
 // The roles each buyer covers. Department heads (the DON, staffing
 // coordinator, dietary manager) are the champions; the executive director
 // or administrator signs off.
-const ROLES = { scheduler: ["don", "scheduler", "dept_head"], director: ["executive_director", "administrator"], operator: ["regional", "owner"] };
+const ROLES = { scheduler: require("./roles").CHAMPIONS, director: ["executive_director", "administrator"], operator: ["regional", "owner"] };
 // Facilities that shouldn't be cold-called any more.
 const DONE_STAGE = /won|customer|signed|not interested|do not|dnc|closed|lost|dead/i;
 const STATUS_ORDER = ["ready", "scheduled", "drafting", "idea"];

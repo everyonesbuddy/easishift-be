@@ -597,9 +597,12 @@ test("week plan: calls go to specific facilities, best first, spread Monday to F
   ];
   const lastTouch = new Map([["f5", new Date("2026-10-28")]]);
   const out = plan.todosFor(play, { facilities, lastTouch, now, weekEnd: new Date("2026-11-09T05:00:00Z") });
-  assert.deepEqual(out.map((t) => t.title), ["Call-back due", "Tier 1", "Tier 2"]);
+  // A building with no number is still listed (after numbered ones in its tier), marked to look the number up.
+  assert.deepEqual(out.map((t) => t.title), ["Call-back due", "Tier 1", "No phone", "Tier 2"]);
   assert.equal(out[0].phone, "555-6");
-  assert.deepEqual(out.map((t) => t.day), [0, 0, 1]); // 10 a week = 2 a day
+  assert.equal(out[2].needsPhone, true);
+  assert.equal(out[1].needsPhone, undefined);
+  assert.deepEqual(out.map((t) => t.day), [0, 0, 1, 1]); // 10 a week = 2 a day
   // A refill only adds what's missing, and never repeats someone.
   const more = plan.todosFor(play, { facilities, lastTouch, now, have: out.map((t) => ({ refId: t.refId })) });
   assert.equal(more.length, 0);
@@ -618,9 +621,13 @@ test("week plan: leadership emails go to the leaders, content plays to the next 
     { _id: "c3", name: "Lee", role: "administrator", email: "", facilityId: "f1" },
     { _id: "c4", name: "Ana", role: "executive_director", email: "ana@y.org" },
   ];
-  const out = plan.todosFor(email, { contacts, facilities: [{ _id: "f1", name: "Oak Manor", tier: 1 }], now });
-  assert.deepEqual(out.map((t) => t.refId), ["c1", "c4"]);
-  assert.equal(out[0].detail, "Oak Manor");
+  // Executive directors and administrators are only listed where a department head is in (v24): Oak Manor booked a setup; Ana has no building.
+  const plays = [email, { _id: "fd", audience: ["scheduler"], channel: "calls" }];
+  const acts = [{ playId: "fd", facilityId: "f1", outcome: "booked", at: new Date("2026-10-30T15:00:00Z") }];
+  const out = plan.todosFor(email, { contacts, facilities: [{ _id: "f1", name: "Oak Manor", tier: 1 }], now, acts, plays });
+  assert.deepEqual(out.map((t) => t.refId), ["c1"]);
+  assert.equal(out[0].detail, "Oak Manor · Department head: Booked the setup Oct 30");
+  assert.equal(plan.todosFor(email, { contacts, facilities: [{ _id: "f1", name: "Oak Manor", tier: 1 }], now, acts: [], plays }).length, 0, "no department head in, no executive emails");
   assert.equal(out[0].email, "pat@x.org");
 
   const posts = { _id: "lp", active: true, channel: "facebook", audience: ["scheduler"], weeklyTarget: 3, countsFrom: "content" };
@@ -835,14 +842,14 @@ test("week plan: a short list says why, and content is spread over the weekdays"
   ];
   const why = plan.whyShort(calls, { facilities, lastTouch: new Map([["d", new Date("2026-11-02")]]), now });
   assert.equal(why.total, 4);
-  assert.deepEqual(why.reasons, [[1, "are customers or closed"], [2, "have no front-desk phone"], [1, "were called in the last 14 days"]]);
+  assert.deepEqual(why.reasons, [[1, "are customers, closed or companies"], [1, "were called in the last 14 days"]], "no number isn't a reason any more: those are listed to look up");
   assert.equal(why.page, "facilities");
 
   const emails = { _id: "e", active: true, channel: "email", audience: ["director"], weeklyTarget: 35, countsFrom: "activities" };
   const w2 = plan.whyShort(emails, { contacts: [{ _id: "x", role: "administrator" }, { _id: "y", role: "executive_director", email: "y@z.org" }, { _id: "s", role: "scheduler" }, { _id: "d", role: "don" }], now });
   assert.equal(w2.total, 2, "only the leaders the play is for");
-  assert.deepEqual(w2.reasons, [[1, "have no email"]]);
-  assert.match(w2.fix, /executive directors and administrators/);
+  assert.deepEqual(w2.reasons, [[2, "are at buildings where no department head is in yet (talked, booked or replied)"], [1, "have no email"]]);
+  assert.match(w2.fix, /after a department head is in/);
 
   assert.deepEqual([0, 1, 2].map((i) => plan.contentDay(i, 3)), [0, 2, 4]);
   assert.equal(plan.contentDay(0, 1), 1);
@@ -1594,6 +1601,7 @@ test("playbook v24: champions first; your scripts and edits stay", async () => {
   const plays = [
     { _id: "fd", seedKey: "calls-front-desk", order: 0, title: "Front desk to scheduler, free setup", who: "The scheduler or staffing coordinator.", steps: seed.PLAYS[0].steps, scripts: [...v13.SCRIPTS["calls-front-desk"], mine] },
     { _id: "ld", seedKey: "calls-leadership", order: 1, title: "My renamed call", who: "", steps: ["my step"], scripts: [] },
+    { _id: "hp", seedKey: "email-hprd", order: 2, active: true },
   ];
   const meta = {
     overview: "WiserShifts sells two ways at once.",
@@ -1616,7 +1624,8 @@ test("playbook v24: champions first; your scripts and edits stay", async () => {
     [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
   }
   const fd = sets.find((s) => s.id === "fd");
-  assert.equal(fd.title, "Front desk to department head, free setup");
+  assert.equal(fd.title, v24.PLAY_TEXT["calls-front-desk"].title.to);
+  assert.match(fd.title, /^Call the front desk: reach a department head/);
   assert.deepEqual(fd.scripts.map((s) => s.label), [...v24.FRONT_DESK.map((s) => s.label), "My own opener"], "ours replaced, yours kept after");
   assert.deepEqual(fd.steps, v24.FRONT_DESK_STEPS);
   const ld = sets.find((s) => s.id === "ld");
@@ -1625,6 +1634,7 @@ test("playbook v24: champions first; your scripts and edits stay", async () => {
   assert.equal(ld.who, v24.PLAY_TEXT["calls-leadership"].who.to);
   assert.equal(ld.scripts.length, v24.EXECUTIVE.length);
   assert.equal(inserts.filter((p) => p.seedKey === v24.REFERRAL_KEY).length, 1);
+  assert.equal(sets.find((s) => s.id === "hp")?.active, false, "cold email to executive directors is paused");
   const m = sets.find((s) => s["data.buyers"]);
   const [sch, dir, op] = m["data.buyers"];
   assert.equal(sch.name, v24.BUYERS.scheduler.name);

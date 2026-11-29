@@ -110,11 +110,13 @@ const FRONT_DESK = [
 ];
 
 const FRONT_DESK_STEPS = [
+  "No number on file? Look up the front desk on their website or Google, save it on the to-do, then call.",
   "Call the main line and ask who builds the schedule for the nurses and aides, and for the kitchen.",
   "Ask for the director of nursing, the staffing coordinator or the dietary manager by name. Get direct lines and emails.",
   "If the executive director or administrator picks up, ask them to pass you to that person (script 2). Don't pitch them on a first call.",
   "Offer the department head a free setup of next week's schedule, and book it before you hang up.",
-  "At the setup, ask who signs off and whether you can say they sent you.",
+  "Add every department head you reach on Leaders & contacts with their email, and keep in touch: their setup, their first weeks.",
+  "At the setup, ask who signs off and whether you can say they sent you. Their executive director then shows up on the executive director list.",
   `Say once on every call: "${NOT_AGENCY}"`,
 ];
 
@@ -163,8 +165,8 @@ const EXECUTIVE = [
 ];
 
 const EXECUTIVE_STEPS = [
-  "Best: call after a department head has used WiserShifts for two weeks or said you could call. Lead with their name (script 1).",
-  "Cold: don't pitch. Ask who builds the schedule and to be transferred (script 2).",
+  "The list only has executive directors at buildings where a department head is in (talked, booked a setup or replied). Lead with that department head's name (script 1).",
+  "If an executive director picks up on a front-desk call: don't pitch. Ask who builds the schedule and to be transferred (script 2).",
   "If they want it for themselves, offer the one-page summary, then get the schedule from the department head (script 3).",
   "They care about the bottom line: overtime, agency hours, inspections. Bring numbers from their own building.",
   `Say once on every call: "${NOT_AGENCY}"`,
@@ -266,14 +268,14 @@ const OVERVIEW_ADD =
 
 const PLAY_TEXT = {
   "calls-front-desk": {
-    title: { from: ["Front desk to scheduler, free setup"], to: "Front desk to department head, free setup" },
+    title: { from: ["Front desk to scheduler, free setup"], to: "Call the front desk: reach a department head (DON, dietary manager, staffing coordinator)" },
     who: { from: ["The scheduler or staffing coordinator."], to: "The department head who builds the schedule: director of nursing, staffing coordinator or dietary manager." },
     goal: { from: ["A free setup of next week's schedule, booked on the call."], to: "A free setup of next week's schedule with a department head, booked on the call." },
     scripts: FRONT_DESK,
     steps: FRONT_DESK_STEPS,
   },
   "calls-leadership": {
-    title: { from: ["The leadership follow-up call"], to: "Executive director call: through the department head" },
+    title: { from: ["The leadership follow-up call"], to: "Executive director: after a department head is in" },
     who: {
       from: ["The DON or administrator, at a building where you already know a name.", "The DON or administrator at a building that isn't a customer yet."],
       to: "The executive director or administrator. Best after one of their department heads has used WiserShifts; cold, ask to be passed to the department head.",
@@ -283,11 +285,14 @@ const PLAY_TEXT = {
         "After a setup (the scheduler is using WiserShifts), after a signal (they clicked an email or used a calculator), or after their first Monday email.",
         "Any time. It lands best after you've talked with their scheduler, or after they clicked an email or used a calculator. HQ shows which on each call.",
       ],
-      to: "After a department head at the building has used WiserShifts for two weeks or said you could call. A cold call only to find the department head.",
+      to: "Only after a department head at the building talked with you, booked a setup or replied. This week lists them then, with what the department head did.",
     },
     scripts: EXECUTIVE,
     steps: EXECUTIVE_STEPS,
   },
 };
 
-module.exports = { FRONT_DESK, EXECUTIVE, FRONT_DESK_STEPS, EXECUTIVE_STEPS, REFERRAL_KEY, REFERRAL_PLAY, BUYERS, OLD_BUYER, OVERVIEW_ADD, PLAY_TEXT };
+// Cold email to executive directors is paused: they're reached through their department heads now.
+const PAUSE = ["email-hprd"];
+
+module.exports = { PAUSE, FRONT_DESK, EXECUTIVE, FRONT_DESK_STEPS, EXECUTIVE_STEPS, REFERRAL_KEY, REFERRAL_PLAY, BUYERS, OLD_BUYER, OVERVIEW_ADD, PLAY_TEXT };

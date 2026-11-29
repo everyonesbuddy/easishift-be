@@ -167,7 +167,10 @@ async function migrateV24() {
     await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
   }
 
-  const all = await HqPlaybookPlay.find({}).select("order seedKey").lean();
+  // Cold email to executive directors pauses (turn it back on any time on its campaign).
+  const all = await HqPlaybookPlay.find({}).select("order seedKey active").lean();
+  for (const p of (all || []).filter((x) => v24.PAUSE.includes(x.seedKey) && x.active !== false)) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { active: false } });
+
   if (!(all || []).some((p) => p.seedKey === v24.REFERRAL_KEY)) {
     const last = Math.max(-1, ...(all || []).map((p) => (Number.isFinite(p.order) ? p.order : -1)));
     await HqPlaybookPlay.updateOne({ seedKey: v24.REFERRAL_KEY }, { $setOnInsert: { ...v24.REFERRAL_PLAY, order: last + 1 } }, { upsert: true });

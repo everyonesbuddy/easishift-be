@@ -48,6 +48,25 @@ const facilityTodo = (f, touch) => ({
   email: touch === "email" ? f.scheduler?.email || "" : "",
 });
 
+/**
+ * Buildings where a department head is in: someone on a department-head
+ * play talked with us, booked a setup or replied. Executive directors are
+ * only worked at these buildings (the department head takes us to them).
+ * Returns facility id → the latest of those touches.
+ */
+const CHAMPION_IN = new Set(["booked", "reached", "replied"]);
+function championBuildings(acts = [], plays = []) {
+  const forChampions = new Set(plays.filter((p) => (p.audience || []).includes("scheduler")).map((p) => String(p._id)));
+  const out = new Map();
+  for (const a of acts) {
+    if (!a.facilityId || !CHAMPION_IN.has(a.outcome) || !forChampions.has(String(a.playId))) continue;
+    const k = String(a.facilityId);
+    if (!out.has(k) || new Date(a.at) > new Date(out.get(k).at)) out.set(k, a);
+  }
+  return out;
+}
+const shortDay = (d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
+
 /** A leader as a calls / email / LinkedIn row. */
 function contactTodo(c, fById, touch) {
   const f = fById.get(String(c.facilityId));
@@ -67,7 +86,7 @@ function contactTodo(c, fById, touch) {
  * Plays for schedulers go to facilities (the front desk or the scheduler);
  * plays for leaders go to the leaders themselves.
  */
-function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map(), now = new Date(), weekEnd = null, skip = new Set() }) {
+function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map(), now = new Date(), weekEnd = null, skip = new Set(), acts = [], plays = [] }) {
   const touch = TOUCH[play.channel];
   const rest = (REST_DAYS[touch] || 14) * DAY;
   const fresh = (id) => {
@@ -87,12 +106,15 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
       .filter((c) => champions.has(c.role) && c.facilityId && open(fById.get(String(c.facilityId))) && reachC(c) && !skip.has(String(c._id)) && fresh(c._id) && fresh(c.facilityId))
       .sort((a, b) => tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)));
     const covered = new Set(contacts.filter((c) => champions.has(c.role) && c.facilityId).map((c) => String(c.facilityId)));
-    const reach = (f) => (touch === "call" ? phoneOf(f) : touch === "email" ? f.scheduler?.email : "");
+    // Calls list every building to work, number or not: one without a number
+    // says to look it up first (website, Google), so the list never runs dry.
+    const reach = (f) => (touch === "call" ? true : touch === "email" ? f.scheduler?.email : "");
     const due = (f) => (f.nextDate && (!weekEnd || new Date(f.nextDate) < weekEnd) ? 0 : 1);
+    const noPhone = (f) => (touch === "call" && !phoneOf(f) ? 1 : 0);
     const desks = facilities
       .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id) && (!covered.has(String(f._id)) || !named.some((c) => String(c.facilityId) === String(f._id))))
-      .sort((a, b) => due(a) - due(b) || tierOf(a) - tierOf(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
-      .map((f) => facilityTodo(f, touch));
+      .sort((a, b) => due(a) - due(b) || tierOf(a) - tierOf(b) || noPhone(a) - noPhone(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
+      .map((f) => ({ ...facilityTodo(f, touch), ...(noPhone(f) ? { needsPhone: true } : {}) }));
     const one = new Set();
     const firstPerBuilding = named.filter((c) => (one.has(String(c.facilityId)) ? false : one.add(String(c.facilityId))));
     return [...firstPerBuilding.map((c) => ({ ...contactTodo(c, fById, touch), phone: touch === "call" ? reachC(c) : "" })), ...desks];
@@ -100,17 +122,26 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
 
   const roles = new Set((play.audience || []).flatMap((a) => ROLES[a] || []));
   const reach = (c) => (touch === "call" ? c.phone || phoneOf(fById.get(String(c.facilityId)) || {}) : touch === "email" ? c.email : c.linkedin);
+  // Executive directors and administrators come after a department head is in at their building.
+  const inside = championBuildings(acts, plays);
+  const gated = (c) => ROLES.director.includes(c.role);
+  const ready = (c) => !gated(c) || (c.facilityId && inside.has(String(c.facilityId)));
   return contacts
-    .filter((c) => roles.has(c.role) && reach(c) && !skip.has(String(c._id)) && fresh(c._id) && (!c.facilityId || open(fById.get(String(c.facilityId))) || !fById.has(String(c.facilityId))))
+    .filter((c) => roles.has(c.role) && ready(c) && reach(c) && !skip.has(String(c._id)) && fresh(c._id) && (!c.facilityId || open(fById.get(String(c.facilityId))) || !fById.has(String(c.facilityId))))
     .sort((a, b) => tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)))
-    .map((c) => ({ ...contactTodo(c, fById, touch), phone: touch === "call" ? reach(c) : "" }));
+    .map((c) => {
+      const t = { ...contactTodo(c, fById, touch), phone: touch === "call" ? reach(c) : "" };
+      const a = gated(c) && inside.get(String(c.facilityId));
+      if (a) t.detail = [t.detail, `Department head: ${OUTCOMES[a.outcome] || "talked"} ${shortDay(a.at)}`].filter(Boolean).join(" · ");
+      return t;
+    });
 }
 
 /**
  * Why a calls / email play's list is shorter than its target, in plain
  * words: how many are on file, and how many were left out for each reason.
  */
-function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(), now = new Date() }) {
+function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(), now = new Date(), acts = [], plays = [] }) {
   const touch = TOUCH[play.channel];
   if (!touch) return null;
   const restDays = REST_DAYS[touch] || 14;
@@ -123,22 +154,24 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
   const done = touch === "call" ? "called" : touch === "email" ? "emailed" : "messaged";
   const count = (list, test) => list.filter(test).length;
   if ((play.audience || []).includes("scheduler")) {
-    const reach = (f) => (touch === "call" ? phoneOf(f) : touch === "email" ? f.scheduler?.email : "");
+    const reach = (f) => (touch === "call" ? true : touch === "email" ? f.scheduler?.email : "");
     const live = facilities.filter(open);
     return {
       total: facilities.length,
       of: "facilities",
       reasons: [
-        [facilities.length - live.length, "are customers or closed"],
-        [count(live, (f) => !reach(f)), touch === "call" ? "have no front-desk phone" : "have no scheduler email"],
+        [facilities.length - live.length, "are customers, closed or companies"],
+        [count(live, (f) => !reach(f)), "have no scheduler email"],
         [count(live, (f) => reach(f) && !fresh(f._id)), `were ${done} in the last ${restDays} days`],
       ].filter(([n]) => n > 0),
-      fix: touch === "call" ? "Add front-desk phone numbers on Facilities, or import more facilities." : "Add scheduler emails on Facilities.",
+      fix: touch === "call" ? "Import more facilities on Connections, or add them on Facilities." : "Add scheduler emails on Facilities.",
       page: "facilities",
     };
   }
   const roles = new Set((play.audience || []).flatMap((a) => ROLES[a] || []));
   const leaders = contacts.filter((c) => roles.has(c.role));
+  const inside = championBuildings(acts, plays);
+  const waiting = (c) => ROLES.director.includes(c.role) && !(c.facilityId && inside.has(String(c.facilityId)));
   const reach = (c) => (touch === "call" ? c.phone || phoneOf(fById.get(String(c.facilityId)) || {}) : touch === "email" ? c.email : c.linkedin);
   const live = leaders.filter((c) => !c.facilityId || !fById.has(String(c.facilityId)) || open(fById.get(String(c.facilityId))));
   const who = (play.audience || []).includes("operator") && !(play.audience || []).includes("director") ? "regional leaders and owners" : "executive directors and administrators";
@@ -147,10 +180,13 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
     of: who,
     reasons: [
       [leaders.length - live.length, "work at customers or closed facilities"],
+      [count(live, waiting), "are at buildings where no department head is in yet (talked, booked or replied)"],
       [count(live, (c) => !reach(c)), touch === "call" ? "have no phone" : touch === "email" ? "have no email" : "have no LinkedIn"],
       [count(live, (c) => reach(c) && !fresh(c._id)), `were ${done} in the last ${restDays} days`],
     ].filter(([n]) => n > 0),
-    fix: `Add more ${who} on Leaders & contacts${touch === "call" ? ", with phone numbers" : touch === "email" ? ", with emails" : ""}.`,
+    fix: (play.audience || []).includes("director")
+      ? "Executive directors come after a department head is in at their building. Work \"Call the front desk\" first; when a department head talks with you or books a setup, their executive director shows up here."
+      : `Add more ${who} on Leaders & contacts${touch === "call" ? ", with phone numbers" : touch === "email" ? ", with emails" : ""}.`,
     page: "people",
   };
 }
@@ -177,7 +213,7 @@ const contentTodo = (i) => ({ kind: "content", refId: String(i._id), title: i.ti
  * The to-dos to add for one play so its list reaches the weekly target.
  * `have` = to-dos already on this week's list for the play (refills only add).
  */
-function todosFor(play, { items = [], facilities = [], contacts = [], groups = [], people = [], posts = [], lastTouch, now = new Date(), weekStart = null, weekEnd = null, have = [], removed = new Set(), taken = new Set() }) {
+function todosFor(play, { items = [], facilities = [], contacts = [], groups = [], people = [], posts = [], acts = [], plays = [], lastTouch, now = new Date(), weekStart = null, weekEnd = null, have = [], removed = new Set(), taken = new Set() }) {
   const kind = listKind(play);
   if (!kind) return [];
   const n = weeklyCount(play);
@@ -206,7 +242,7 @@ function todosFor(play, { items = [], facilities = [], contacts = [], groups = [
 
   const left = n - have.length;
   if (left <= 0) return [];
-  return peopleFor(play, { facilities, contacts, lastTouch, now, weekEnd, skip })
+  return peopleFor(play, { facilities, contacts, lastTouch, now, weekEnd, skip, acts, plays })
     .slice(0, left)
     .map((t, i) => ({ ...t, day: dayFor(have.length + i, n) }));
 }
@@ -353,4 +389,4 @@ function moreFor(play, ctx, limit = 8) {
   return peopleFor(play, { ...ctx, skip }).slice(0, limit);
 }
 
-module.exports = { OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };
+module.exports = { championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };

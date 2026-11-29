@@ -144,8 +144,15 @@ async function view(doc, ctx) {
     return knownFor(t, { facility, contact, acts, buildingActs: building, plays: playById });
   };
 
+  // A building listed without a number: show the one saved since, or ask for it.
+  const livePhone = (t) => {
+    const f = facById.get(String(t.refId));
+    const phone = f?.frontDeskPhone || f?.scheduler?.phone || "";
+    const isCall = playById.get(String(t.playId))?.channel === "calls";
+    return phone ? { phone } : isCall ? { needsPhone: true, website: f?.website || "", place: [f?.city, f?.state].filter(Boolean).join(", ") } : {};
+  };
   const todo = (t) => {
-    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "" };
+    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "" };
     if (t.kind === "content") {
       const i = itemById.get(String(t.refId));
       if (!i) return null; // the piece was deleted

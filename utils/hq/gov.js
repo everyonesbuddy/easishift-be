@@ -132,4 +132,75 @@ function deadlineTodos(listings, { now = new Date(), tz } = {}) {
   return out.sort((a, b) => a.at - b.at);
 }
 
-module.exports = { STATUSES, SEARCHES, RELEVANT, isRelevant, fromSam, samDate, window, CHECKLIST, deadlineTodos };
+// ── Places we check by hand ────────────────────────────────────────────────
+
+const REGISTRATION = {
+  not_started: "Not signed up",
+  pending: "Waiting on them",
+  registered: "Signed up",
+  blocked: "Stuck",
+};
+
+// What to type into a portal's search box. Buyers rarely say "scheduling
+// software", so the list covers the other ways they describe it.
+const TERMS = ["scheduling software", "staff scheduling", "workforce management", "time and attendance", "timekeeping", "nurse staffing"];
+
+/** The places worth checking from the start; added once, edited freely after. */
+const PORTAL_STARTERS = [
+  {
+    name: "Euna Supplier Network",
+    level: "other",
+    terms: TERMS,
+    how: "Open each agency you follow and look at its open bids. Agencies marked Incomplete need more paperwork (insurance, W-9) before you can bid there.",
+  },
+  {
+    name: "Georgia Procurement Registry",
+    url: "https://ssl.doas.state.ga.us/gpr/",
+    level: "state",
+    state: "GA",
+    terms: TERMS,
+    how: "Search open bids by keyword, then by NIGP code (208 software, 920 software services, 958 management services). Turn on the GA@WORK email alerts for those codes so new ones come to you.",
+  },
+  {
+    name: "Sourcewell",
+    url: "https://www.sourcewell-mn.gov/",
+    level: "cooperative",
+    terms: ["scheduling", "workforce management", "public safety software"],
+    how: "Check upcoming solicitations. A Sourcewell contract lets any member agency buy without its own bid, so one win reaches many buyers.",
+    everyDays: 30,
+  },
+];
+
+/** Is a check due? Never checked, or the last one was everyDays ago or more. */
+function portalDueAt(p) {
+  if (!p.lastCheckedAt) return null; // due now
+  return new Date(new Date(p.lastCheckedAt).getTime() + (p.everyDays || 7) * DAY);
+}
+
+/**
+ * To-dos for the places we check by hand: a check when one is due, and
+ * finishing the sign-up where it hasn't started. Stuck ones wait for the
+ * thing they're stuck on, so they show on the Government page, not here.
+ */
+function portalTodos(portals, { now = new Date(), tz } = {}) {
+  const out = [];
+  for (const p of portals) {
+    if (p.active === false) continue;
+    const base = { refId: String(p._id), url: p.url || "", listing: p.name, agency: "" };
+    const due = portalDueAt(p);
+    if (!due || due <= now) {
+      const terms = (p.terms || []).filter(Boolean);
+      out.push({
+        ...base,
+        kind: "portal",
+        at: due || now,
+        title: p.lastCheckedAt ? `Check for bids (last ${short(p.lastCheckedAt, tz)})` : "Check for bids (never checked)",
+        detail: terms.length ? `Search: ${terms.join(", ")}` : "Look through the open bids.",
+      });
+    }
+    if (p.registration === "not_started") out.push({ ...base, kind: "register", at: now, title: "Sign up as a supplier", detail: "Most places won't send you bids, or let you respond, until you're registered." });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+module.exports = { STATUSES, SEARCHES, RELEVANT, isRelevant, fromSam, samDate, window, CHECKLIST, deadlineTodos, REGISTRATION, TERMS, PORTAL_STARTERS, portalDueAt, portalTodos };

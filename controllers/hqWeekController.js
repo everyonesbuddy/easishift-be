@@ -31,7 +31,7 @@ async function context(now) {
   const [plays, items, facilities, contacts, lastTouch, groups, people] = await Promise.all([
     HqPlaybookPlay.find({ active: true }).sort({ order: 1, createdAt: 1 }).lean(),
     HqContentItem.find({}).select("title status playId publishedAt dueDate channel format audience url notes owner").lean(),
-    HqFacility.find({}).select("name city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
+    HqFacility.find({}).select("name accountType city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
     HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group").lean(), // people who left are off every list
     lastTouchMap(),
     HqFbGroup.find({}).lean(),
@@ -256,7 +256,8 @@ exports.getWeek = async (req, res, next) => {
     // Government contract deadlines (questions and responses due soon), worked out fresh each time.
     const zone = require("../utils/hq/weeks").zone();
     const [gov, success] = await Promise.all([require("./hqGovController").deadlines(ctx.now, zone), require("./hqSuccessController").todos(ctx.now, zone)]);
-    res.json({ ...(await view(doc, ctx)), gov, success });
+    const companies = require("../utils/hq/companies").companyTodos(ctx.facilities, { now: ctx.now, weekEnd: new Date(ctx.week.end) });
+    res.json({ ...(await view(doc, ctx)), gov, success, companies });
   } catch (err) {
     next(err);
   }

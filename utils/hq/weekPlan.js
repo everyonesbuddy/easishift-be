@@ -73,7 +73,7 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
     return !t || now - new Date(t) > rest;
   };
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
-  const open = (f) => f && !f.tenantId && !DONE_STAGE.test(f.stage || "");
+  const open = (f) => f && !f.tenantId && f.accountType !== "company" && !DONE_STAGE.test(f.stage || "");
   const tierOf = (f) => f?.tier || 9;
 
   if ((play.audience || []).includes("scheduler")) {
@@ -106,7 +106,7 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
     return !t || now - new Date(t) > restDays * DAY;
   };
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
-  const open = (f) => f && !f.tenantId && !DONE_STAGE.test(f.stage || "");
+  const open = (f) => f && !f.tenantId && f.accountType !== "company" && !DONE_STAGE.test(f.stage || "");
   const done = touch === "call" ? "called" : touch === "email" ? "emailed" : "messaged";
   const count = (list, test) => list.filter(test).length;
   if ((play.audience || []).includes("scheduler")) {

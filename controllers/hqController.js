@@ -37,7 +37,7 @@ const errText = (err) =>
   err?.response?.data?.error?.message || err?.response?.data?.errors?.[0]?.detail || err?.response?.data?.message || err?.message || "Failed";
 
 const FACILITY_FIELDS = [
-  "name", "city", "state", "timeZone", "facilityType", "group", "buildingsInGroup", "website", "frontDeskPhone",
+  "name", "accountType", "city", "state", "timeZone", "facilityType", "group", "buildingsInGroup", "website", "frontDeskPhone",
   "tier", "score", "whyTier", "stage", "attempts", "lastCallDate", "nextStep", "nextDate", "scheduler",
   "currentTool", "biggestPain", "notes",
 ];
@@ -244,7 +244,7 @@ exports.completePlay = async (req, res, next) => {
 // ── Facilities ─────────────────────────────────────────────────────────────
 exports.listFacilities = async (req, res, next) => {
   try {
-    const { q, tier, stage, state, group, customers, sort = "tier" } = req.query;
+    const { q, tier, stage, state, group, customers, kind, sort = "tier" } = req.query;
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
     const page = Math.max(1, Number(req.query.page) || 1);
     const filter = {};
@@ -258,6 +258,8 @@ exports.listFacilities = async (req, res, next) => {
     if (group) filter.group = group;
     if (customers === "1") filter.tenantId = { $ne: null };
     if (customers === "0") filter.tenantId = null;
+    if (kind === "company") filter.accountType = "company";
+    if (kind === "building") filter.accountType = { $ne: "company" };
     const sorts = { tier: { tier: 1, score: -1, name: 1 }, name: { name: 1 }, next: { nextDate: 1 }, recent: { updatedAt: -1 } };
     const [rows, total, stages, states] = await Promise.all([
       HqFacility.find(filter).select("-imported").sort(sorts[sort] || sorts.tier).skip((page - 1) * limit).limit(limit).lean(),
@@ -329,6 +331,19 @@ exports.createFacility = async (req, res, next) => {
     body.domain = domainOf(body.website);
     const facility = await HqFacility.create({ ...body, source: "manual" });
     res.status(201).json({ facility });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** POST /hq/facilities/starter-companies: add the contract-services firms we don't have yet (by name). */
+exports.addStarterCompanies = async (req, res, next) => {
+  try {
+    const { STARTERS } = require("../utils/hq/companies");
+    const have = new Set((await HqFacility.find({ name: { $in: STARTERS.map((s) => s.name) } }).collation({ locale: "en", strength: 2 }).select("name").lean()).map((f) => f.name.toLowerCase()));
+    const add = STARTERS.filter((s) => !have.has(s.name.toLowerCase())).map((s) => ({ ...s, accountType: "company", group: s.name, source: "manual" }));
+    if (add.length) await HqFacility.insertMany(add);
+    res.json({ added: add.length });
   } catch (err) {
     next(err);
   }

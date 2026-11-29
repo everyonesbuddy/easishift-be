@@ -337,9 +337,10 @@ function stoppedIds(acts, now = new Date()) {
  * (up to 3 tries). Anyone who replied, booked, said no, or was a wrong
  * number is done. Not capped by the weekly target.
  */
-function followUpTodos(play, { acts = [], facilities = [], contacts = [], now = new Date(), weekStart, weekEnd, have = [] }) {
+function followUpTodos(play, { acts = [], facilities = [], contacts = [], plays = [], now = new Date(), weekStart, weekEnd, have = [] }) {
   const touch = TOUCH[play.channel];
   if (!touch || touch === "linkedin") return [];
+  if (play.seedKey === "email-recaps") return recapTodos(play, { acts, facilities, contacts, plays, now, weekStart, weekEnd, have });
   const forSchedulers = (play.audience || []).includes("scheduler");
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
   const cById = new Map(contacts.map((c) => [String(c._id), c]));
@@ -397,6 +398,46 @@ function followUpTodos(play, { acts = [], facilities = [], contacts = [], now = 
   return out.sort((a, b) => a.day - b.day);
 }
 
+/**
+ * The recap email owed after each real conversation on a call: the latest
+ * call with a person logged as Talked or Booked the setup, in the last week,
+ * with no recap sent since. One per person.
+ */
+const RECAP = new Set(["reached", "booked"]);
+function recapTodos(play, { acts = [], facilities = [], contacts = [], plays = [], now = new Date(), weekStart, weekEnd, have = [] }) {
+  const calls = new Set(plays.filter((p) => p.channel === "calls").map((p) => String(p._id)));
+  const fById = new Map(facilities.map((f) => [String(f._id), f]));
+  const cById = new Map(contacts.map((c) => [String(c._id), c]));
+  const start = new Date(weekStart || now);
+  const end = new Date(weekEnd || now.getTime() + 7 * DAY);
+  const since = new Date(start.getTime() - 7 * DAY);
+  const latest = new Map();
+  for (const a of acts) {
+    if (!calls.has(String(a.playId)) || a.kind !== "call" || !RECAP.has(a.outcome) || !a.contactId || new Date(a.at) < since || new Date(a.at) >= end) continue;
+    const k = String(a.contactId);
+    if (!latest.has(k) || new Date(a.at) > new Date(latest.get(k).at)) latest.set(k, a);
+  }
+  const onList = new Set(have.map((t) => `${t.refId}:${t.fkey || ""}`));
+  const out = [];
+  for (const [cid, a] of latest) {
+    const c = cById.get(cid);
+    if (!c) continue;
+    const sent = acts.some((x) => String(x.playId) === String(play._id) && x.kind === "email" && String(x.contactId) === cid && new Date(x.at) >= new Date(a.at));
+    const fkey = `recap:${String(a._id || new Date(a.at).toISOString())}`;
+    if (sent || onList.has(`${cid}:${fkey}`)) continue;
+    const at = new Date(a.at);
+    const day = at < start ? 0 : Math.min(6, Math.floor((at - start) / DAY));
+    out.push({
+      ...contactTodo(c, fById, "email"),
+      stage: ROLES.director.includes(c.role) ? "executive" : "department_head",
+      day,
+      fkey,
+      reason: `Recap: ${OUTCOMES[a.outcome]} ${shortDay(a.at)}${c.email ? "" : " (add their email)"}`,
+    });
+  }
+  return out.sort((x, y) => x.day - y.day);
+}
+
 /** What else you could do for a play beyond the list: the next people, or later content. */
 function moreFor(play, ctx, limit = 8) {
   const kind = listKind(play);
@@ -411,4 +452,4 @@ function moreFor(play, ctx, limit = 8) {
   return peopleFor(play, { ...ctx, skip }).slice(0, limit);
 }
 
-module.exports = { championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };
+module.exports = { recapTodos, championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };

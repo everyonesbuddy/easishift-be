@@ -10,6 +10,9 @@ const hqFacilitySchema = new mongoose.Schema(
     ref: { type: String, trim: true }, // e.g. "C-0001" from the call list
     leadRef: { type: String, trim: true, default: "" }, // CRM Lead ID it came from, e.g. "L-0052"
     name: { type: String, required: true, trim: true },
+    // A building we sell to, or a company that serves many buildings (a contract dining or
+    // housekeeping firm, a multi-building operator). Companies stay off the building call lists.
+    accountType: { type: String, enum: ["building", "company"], default: "building" },
     city: { type: String, trim: true, default: "" },
     state: { type: String, trim: true, default: "" },
     timeZone: { type: String, trim: true, default: "" },

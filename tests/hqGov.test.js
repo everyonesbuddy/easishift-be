@@ -138,3 +138,26 @@ test("SAM.gov pull: a slow search is skipped, the rest are saved, and the window
     delete process.env.SAM_GOV_API_KEY;
   }
 });
+
+test("gov places checked by hand: a check when due, and the sign-up until it's started", () => {
+  const now = new Date("2026-11-30T15:00:00Z");
+  const portals = [
+    { _id: "p1", name: "Georgia Procurement Registry", terms: ["staff scheduling", "timekeeping"], everyDays: 7, lastCheckedAt: new Date("2026-11-20T15:00:00Z"), registration: "registered" },
+    { _id: "p2", name: "Sourcewell", terms: [], everyDays: 30, lastCheckedAt: new Date("2026-11-20T15:00:00Z"), registration: "registered" },
+    { _id: "p3", name: "Euna Supplier Network", terms: ["workforce management"], lastCheckedAt: null, registration: "not_started" },
+    { _id: "p4", name: "City bids page", lastCheckedAt: null, registration: "blocked", active: false },
+    { _id: "p5", name: "Halifax", everyDays: 7, lastCheckedAt: new Date("2026-11-29T15:00:00Z"), registration: "blocked" },
+  ];
+  const todos = gov.portalTodos(portals, { now, tz: "America/New_York" });
+  assert.deepEqual(
+    todos.map((t) => `${t.refId}:${t.kind}`).sort(),
+    ["p1:portal", "p3:portal", "p3:register"],
+    "Sourcewell isn't due for 30 days; switched-off and stuck places don't nag",
+  );
+  const p1 = todos.find((t) => t.refId === "p1");
+  assert.equal(p1.detail, "Search: staff scheduling, timekeeping");
+  assert.match(p1.title, /last Fri, Nov 20/);
+  assert.match(todos.find((t) => t.refId === "p3" && t.kind === "portal").title, /never checked/);
+  assert.equal(gov.portalDueAt({ lastCheckedAt: "2026-11-01T00:00:00Z", everyDays: 30 }).toISOString(), "2026-12-01T00:00:00.000Z");
+  assert.ok(gov.PORTAL_STARTERS.length >= 3 && gov.PORTAL_STARTERS.every((s) => s.name && s.terms.length));
+});

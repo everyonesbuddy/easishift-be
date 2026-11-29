@@ -396,12 +396,12 @@ exports.listGroups = async (req, res, next) => {
  */
 async function setupGroups() {
   const { planGroups } = require("../utils/hq/groups");
-  const facilities = await HqFacility.find({ group: { $nin: ["", null] } }).select("name group buildingsInGroup accountType tier website city state").lean();
+  const facilities = await HqFacility.find({ name: { $exists: true } }).select("name group buildingsInGroup accountType tier website city state").lean();
   const plan = planGroups(facilities);
-  if (plan.toGroup.length) await HqFacility.updateMany({ _id: { $in: plan.toGroup } }, { $set: { accountType: "group" } });
+  for (const a of plan.assign) await HqFacility.updateOne({ _id: a.id, group: { $in: ["", null] } }, { $set: { group: a.group } });
   if (plan.groups.length) await HqFacility.insertMany(plan.groups);
   if (plan.placeholders.length) await HqFacility.insertMany(plan.placeholders);
-  return { groups: plan.groups.length + plan.toGroup.length, placeholders: plan.placeholders.length };
+  return { groups: plan.groups.length, placeholders: plan.placeholders.length, grouped: plan.assign.length };
 }
 exports.setupGroups = setupGroups;
 

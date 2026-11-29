@@ -22,7 +22,7 @@ require("../models/hqWorkspaceTagModel").find = () => ({ select: () => ({ lean: 
   const HqFacility = require("../models/hqFacilityModel");
   const realFind = HqFacility.find;
   HqFacility.find = function (q, ...rest) {
-    if (q && q.group && q.group.$nin) return { select: () => ({ lean: async () => [] }) };
+    if (q && q.name && q.name.$exists) return { select: () => ({ lean: async () => [] }) };
     return realFind.call(this, q, ...rest);
   };
 }
@@ -1722,24 +1722,28 @@ test("playbook v26: one calls list; the executive director campaign turns off; n
   assert.equal(sets.has("mine"), false);
 });
 
-test("groups: a group record above its buildings, and numbered placeholders for the ones we only count", () => {
-  const { planGroups, MAX_PLACEHOLDERS } = require("../utils/hq/groups");
+test("groups: every facility sits in a group; placeholders for the ones we only count", () => {
+  const { planGroups, newGroup, MAX_PLACEHOLDERS } = require("../utils/hq/groups");
   const plan = planGroups([
     { _id: "a", name: "Prestige Healthcare Administrative Services", group: "Prestige Healthcare Administrative Services, Inc.", buildingsInGroup: 3, tier: 1 },
     { _id: "b", name: "Oak Manor", group: "Sunrise", buildingsInGroup: 3, tier: 2 },
     { _id: "c", name: "Elm Court", group: "sunrise", tier: 3 },
-    { _id: "d", name: "Solo", group: "Solo LLC", buildingsInGroup: 1 },
-    { _id: "e", name: "Big Chain", group: "Big Chain", buildingsInGroup: 300, accountType: "group" },
-    { _id: "f", name: "HSG", group: "HSG", accountType: "company", buildingsInGroup: 40 },
+    { _id: "d", name: "Silver Comet", city: "Atlanta", state: "GA" },
+    { _id: "e", name: "Maple House", city: "Dayton", state: "OH" },
+    { _id: "e2", name: "Maple House", city: "Macon", state: "GA" },
+    { _id: "g", name: "Big Chain", group: "Big Chain", buildingsInGroup: 300, accountType: "group" },
+    { _id: "h", name: "HSG", group: "HSG", accountType: "company", buildingsInGroup: 40 },
   ]);
-  assert.deepEqual(plan.toGroup, ["a"], "a record named like its group is the group");
-  assert.deepEqual(plan.groups.map((g) => [g.name, g.buildingsInGroup, g.tier]), [["Sunrise", 3, 2]], "a contract-services company isn't a group");
+  assert.deepEqual(plan.assign, [{ id: "d", group: "Silver Comet" }, { id: "e", group: "Maple House (Dayton, OH)" }, { id: "e2", group: "Maple House (Macon, GA)" }], "a building on its own is a group of one");
+  assert.deepEqual(plan.groups.map((g) => [g.name, g.buildingsInGroup]), [["Prestige Healthcare Administrative Services, Inc.", 3], ["Sunrise", 3], ["Silver Comet", 1], ["Maple House (Dayton, OH)", 1], ["Maple House (Macon, GA)", 1]]);
   const names = plan.placeholders.map((p) => p.name);
-  assert.deepEqual(names.filter((n) => n.startsWith("Prestige")), [1, 2, 3].map((i) => `Prestige Healthcare Administrative Services, Inc. · Facility ${i}`));
-  assert.deepEqual(names.filter((n) => n.startsWith("Sunrise")), ["Sunrise · Facility 3"], "Oak Manor and Elm Court are 1 and 2");
-  assert.equal(names.filter((n) => n.startsWith("Big Chain")).length, MAX_PLACEHOLDERS, "a big chain gets 20 to start");
-  assert.ok(plan.placeholders.every((p) => p.placeholder && p.accountType === "building"));
-  assert.ok(!names.some((n) => n.startsWith("Solo")));
+  assert.deepEqual(names.filter((n) => n.startsWith("Prestige")), [2, 3].map((i) => `Prestige Healthcare Administrative Services, Inc. · Facility ${i}`), "the record we have is facility 1");
+  assert.deepEqual(names.filter((n) => n.startsWith("Sunrise")), ["Sunrise · Facility 3"]);
+  assert.equal(names.filter((n) => n.startsWith("Big Chain")).length, MAX_PLACEHOLDERS);
+  assert.ok(!names.some((n) => n.startsWith("HSG")), "a contract-services company isn't a group");
+  const ng = newGroup({ name: "Cavalier Senior Living", facilities: 4, state: "GA" });
+  assert.equal(ng.group.buildingsInGroup, 4);
+  assert.deepEqual(ng.placeholders.map((p) => p.name), [1, 2, 3, 4].map((i) => `Cavalier Senior Living · Facility ${i}`));
 });
 
 test("groups: a paying building opens the group conversation, with who to talk to", () => {

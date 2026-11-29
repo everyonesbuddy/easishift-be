@@ -35,6 +35,8 @@ const hqPlaybookPlaySchema = new mongoose.Schema(
     countsFrom: { type: String, enum: ["activities", "content", "leads", "signups", "none"], default: "activities" },
     measure: { type: String, default: "" },
     active: { type: Boolean, default: true },
+    // false: no new people are put on its list; sequences already started still get their follow-ups.
+    startNew: { type: Boolean, default: true },
   },
   { timestamps: true },
 );

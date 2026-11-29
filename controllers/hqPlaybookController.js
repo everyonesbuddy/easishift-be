@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 25;
+const SEED_VERSION = 26;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -113,6 +113,7 @@ async function runSeed() {
   if (version < 23) await migrateV23();
   if (version < 24) await migrateV24();
   if (version < 25) await migrateV25();
+  if (version < 26) await migrateV26();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -136,9 +137,43 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookReferralsV21").SCRIPTS);
   walk(require("../utils/hq/playbookReferralsV22"));
   walk(require("../utils/hq/playbookNoPollsV23").OLD);
+  walk(require("../utils/hq/playbookOneListV26").EXECUTIVE_SCRIPTS);
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
+}
+
+/**
+ * Version 26: one calls list. The calls campaign carries every step (front
+ * desk, department head, executive director), so it takes the executive
+ * director scripts and the executive director campaign turns off. Cold
+ * email to companies with several buildings stops taking new people. Groups
+ * of facilities are set up once (a group record, and placeholders for the
+ * buildings we only have a count for). Only text you never edited changes.
+ */
+async function migrateV26() {
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const { key } = seededScriptKeys();
+  const plays = await HqPlaybookPlay.find({}).select("seedKey title steps scripts active startNew").lean();
+  for (const p of plays || []) {
+    const set = {};
+    if (p.seedKey === "calls-front-desk") {
+      if (v26.FROM.title.includes(p.title)) set.title = v26.TITLE;
+      if (v26.FROM.steps.some((x) => same(x, p.steps))) set.steps = v26.STEPS;
+      const have = new Set((p.scripts || []).map(key));
+      const add = v26.EXECUTIVE_SCRIPTS.filter((x) => !have.has(key(x)));
+      if (add.length) set.scripts = [...(p.scripts || []), ...add];
+    }
+    if (v26.TURN_OFF.includes(p.seedKey) && p.active !== false) set.active = false;
+    if (v26.STOP_NEW.includes(p.seedKey) && p.startNew !== false) set.startNew = false;
+    if (Object.keys(set).length) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
+  }
+  try {
+    await require("./hqController").setupGroups();
+  } catch (err) {
+    console.error("[hq] setting up groups failed:", err.message); // the button on Facilities does it again
+  }
 }
 
 /**

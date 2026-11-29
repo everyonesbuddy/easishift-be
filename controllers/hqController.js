@@ -37,7 +37,7 @@ const errText = (err) =>
   err?.response?.data?.error?.message || err?.response?.data?.errors?.[0]?.detail || err?.response?.data?.message || err?.message || "Failed";
 
 const FACILITY_FIELDS = [
-  "name", "accountType", "city", "state", "timeZone", "facilityType", "group", "buildingsInGroup", "website", "frontDeskPhone",
+  "name", "accountType", "placeholder", "city", "state", "timeZone", "facilityType", "group", "buildingsInGroup", "website", "frontDeskPhone",
   "tier", "score", "whyTier", "stage", "attempts", "lastCallDate", "nextStep", "nextDate", "scheduler",
   "currentTool", "biggestPain", "notes",
 ];
@@ -259,7 +259,8 @@ exports.listFacilities = async (req, res, next) => {
     if (customers === "1") filter.tenantId = { $ne: null };
     if (customers === "0") filter.tenantId = null;
     if (kind === "company") filter.accountType = "company";
-    if (kind === "building") filter.accountType = { $ne: "company" };
+    if (kind === "group") filter.accountType = "group";
+    if (kind === "building") filter.accountType = { $nin: ["company", "group"] };
     const sorts = { tier: { tier: 1, score: -1, name: 1 }, name: { name: 1 }, next: { nextDate: 1 }, recent: { updatedAt: -1 } };
     const [rows, total, stages, states] = await Promise.all([
       HqFacility.find(filter).select("-imported").sort(sorts[sort] || sorts.tier).skip((page - 1) * limit).limit(limit).lean(),
@@ -302,7 +303,7 @@ exports.getFacility = async (req, res, next) => {
       HqActivity.find({ facilityId: facility._id }).sort({ at: -1 }).limit(100).lean(),
       facility.tenantId ? loadWorkspaces({ tenantIds: [facility.tenantId] }).then((w) => w[0] || null) : null,
       facility.group
-        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id } }).select("name city state tenantId tier stage").limit(50).lean()
+        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id } }).select("name city state tenantId tier stage accountType placeholder").sort({ accountType: -1, name: 1 }).limit(60).lean()
         : [],
     ]);
     // Group-level people (e.g. a regional VP) without a building.
@@ -336,6 +337,31 @@ exports.createFacility = async (req, res, next) => {
   }
 };
 
+/**
+ * Groups of facilities: a group record above its buildings, and placeholder
+ * buildings ("<group> · Facility 3") for the ones we only have a count for.
+ * Safe to run again: it only adds what's missing.
+ */
+async function setupGroups() {
+  const { planGroups } = require("../utils/hq/groups");
+  const facilities = await HqFacility.find({ group: { $nin: ["", null] } }).select("name group buildingsInGroup accountType tier website city state").lean();
+  const plan = planGroups(facilities);
+  if (plan.toGroup.length) await HqFacility.updateMany({ _id: { $in: plan.toGroup } }, { $set: { accountType: "group" } });
+  if (plan.groups.length) await HqFacility.insertMany(plan.groups);
+  if (plan.placeholders.length) await HqFacility.insertMany(plan.placeholders);
+  return { groups: plan.groups.length + plan.toGroup.length, placeholders: plan.placeholders.length };
+}
+exports.setupGroups = setupGroups;
+
+/** POST /hq/facilities/setup-groups */
+exports.setupGroupsRoute = async (req, res, next) => {
+  try {
+    res.json(await setupGroups());
+  } catch (err) {
+    next(err);
+  }
+};
+
 /** POST /hq/facilities/starter-companies: add the contract-services firms we don't have yet (by name). */
 exports.addStarterCompanies = async (req, res, next) => {
   try {
@@ -354,6 +380,8 @@ exports.updateFacility = async (req, res, next) => {
     if (!isId(req.params.id)) return res.status(404).json({ message: "Not found" });
     const body = pick(req.body, FACILITY_FIELDS);
     if (body.website !== undefined) body.domain = domainOf(body.website);
+    // A placeholder you've renamed is a real building now.
+    if (body.name && !/ · Facility \d+$/.test(body.name) && body.placeholder === undefined) body.placeholder = false;
     const facility = await HqFacility.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }).lean();
     if (!facility) return res.status(404).json({ message: "Not found" });
     res.json({ facility });

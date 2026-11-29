@@ -15,6 +15,8 @@ const REST_DAYS = { call: 14, email: 30, linkedin: 30 };
 // coordinator, dietary manager) are the champions; the executive director
 // or administrator signs off.
 const ROLES = { scheduler: require("./roles").CHAMPIONS, director: ["executive_director", "administrator"], operator: ["regional", "owner"] };
+// Accounts that aren't a building with a front desk: a group of facilities, a company serving many.
+const NOT_A_BUILDING = new Set(["company", "group"]);
 // Facilities that shouldn't be cold-called any more.
 const DONE_STAGE = /won|customer|signed|not interested|do not|dnc|closed|lost|dead/i;
 const STATUS_ORDER = ["ready", "scheduled", "drafting", "idea"];
@@ -40,6 +42,7 @@ const place = (f) => [f?.city, f?.state].filter(Boolean).join(", ");
 /** A facility as a calls / email row (scheduler plays). */
 const facilityTodo = (f, touch) => ({
   kind: "facility",
+  stage: "front_desk",
   refId: String(f._id),
   facilityId: String(f._id),
   title: f.name,
@@ -94,7 +97,7 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
     return !t || now - new Date(t) > rest;
   };
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
-  const open = (f) => f && !f.tenantId && f.accountType !== "company" && !DONE_STAGE.test(f.stage || "");
+  const open = (f) => f && !f.tenantId && !NOT_A_BUILDING.has(f.accountType) && !DONE_STAGE.test(f.stage || "");
   const tierOf = (f) => f?.tier || 9;
 
   if ((play.audience || []).includes("scheduler")) {
@@ -112,12 +115,27 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
     const due = (f) => (f.nextDate && (!weekEnd || new Date(f.nextDate) < weekEnd) ? 0 : 1);
     const noPhone = (f) => (touch === "call" && !phoneOf(f) ? 1 : 0);
     const desks = facilities
-      .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id) && (!covered.has(String(f._id)) || !named.some((c) => String(c.facilityId) === String(f._id))))
+      // A building where we already know a department head is worked through them, not the front desk.
+      .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id) && !covered.has(String(f._id)))
       .sort((a, b) => due(a) - due(b) || tierOf(a) - tierOf(b) || noPhone(a) - noPhone(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
       .map((f) => ({ ...facilityTodo(f, touch), ...(noPhone(f) ? { needsPhone: true } : {}) }));
     const one = new Set();
     const firstPerBuilding = named.filter((c) => (one.has(String(c.facilityId)) ? false : one.add(String(c.facilityId))));
-    return [...firstPerBuilding.map((c) => ({ ...contactTodo(c, fById, touch), phone: touch === "call" ? reachC(c) : "" })), ...desks];
+    // The calls list is one list: executive directors where a department head is in come first
+    // (step 3), then department heads we have a name for (step 2), then front desks (step 1).
+    const inside = championBuildings(acts, plays);
+    const executives = touch === "call"
+      ? contacts
+          .filter((c) => ROLES.director.includes(c.role) && c.facilityId && inside.has(String(c.facilityId)) && open(fById.get(String(c.facilityId))) && reachC(c) && !skip.has(String(c._id)) && fresh(c._id))
+          .sort((a, b) => tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)))
+          .map((c) => {
+            const a = inside.get(String(c.facilityId));
+            const t = { ...contactTodo(c, fById, touch), phone: reachC(c), stage: "executive" };
+            t.detail = [t.detail, `Department head: ${OUTCOMES[a.outcome] || "talked"} ${shortDay(a.at)}`].filter(Boolean).join(" · ");
+            return t;
+          })
+      : [];
+    return [...executives, ...firstPerBuilding.map((c) => ({ ...contactTodo(c, fById, touch), phone: touch === "call" ? reachC(c) : "", stage: "department_head" })), ...desks];
   }
 
   const roles = new Set((play.audience || []).flatMap((a) => ROLES[a] || []));
@@ -150,7 +168,7 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
     return !t || now - new Date(t) > restDays * DAY;
   };
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
-  const open = (f) => f && !f.tenantId && f.accountType !== "company" && !DONE_STAGE.test(f.stage || "");
+  const open = (f) => f && !f.tenantId && !NOT_A_BUILDING.has(f.accountType) && !DONE_STAGE.test(f.stage || "");
   const done = touch === "call" ? "called" : touch === "email" ? "emailed" : "messaged";
   const count = (list, test) => list.filter(test).length;
   if ((play.audience || []).includes("scheduler")) {
@@ -241,7 +259,7 @@ function todosFor(play, { items = [], facilities = [], contacts = [], groups = [
   }
 
   const left = n - have.length;
-  if (left <= 0) return [];
+  if (left <= 0 || play.startNew === false) return [];
   return peopleFor(play, { facilities, contacts, lastTouch, now, weekEnd, skip, acts, plays })
     .slice(0, left)
     .map((t, i) => ({ ...t, day: dayFor(have.length + i, n) }));
@@ -327,7 +345,9 @@ function followUpTodos(play, { acts = [], facilities = [], contacts = [], now = 
   const cById = new Map(contacts.map((c) => [String(c._id), c]));
   const start = new Date(weekStart);
   const end = new Date(weekEnd);
-  const keyOf = (a) => (forSchedulers ? (a.facilityId ? String(a.facilityId) : "") : a.contactId ? String(a.contactId) : "");
+  // On the calls list a touch with a person (a department head, an executive director) follows up
+  // with that person; a front-desk touch follows up with the building.
+  const keyOf = (a) => (a.contactId && (!forSchedulers || cById.has(String(a.contactId))) ? `c:${a.contactId}` : forSchedulers && a.facilityId ? `f:${a.facilityId}` : "");
   const groups = new Map();
   for (const a of acts) {
     if (String(a.playId) !== String(play._id) || a.kind !== touch) continue;
@@ -340,7 +360,6 @@ function followUpTodos(play, { acts = [], facilities = [], contacts = [], now = 
   const stopped = stoppedIds(acts, now);
   const out = [];
   for (const [id, list] of groups) {
-    if (stopped.has(id)) continue;
     list.sort((a, b) => new Date(a.at) - new Date(b.at));
     const last = list[list.length - 1];
     let due = null;
@@ -367,8 +386,10 @@ function followUpTodos(play, { acts = [], facilities = [], contacts = [], now = 
       fkey = `retry:${tries + 1}:${new Date(last.at).toISOString().slice(0, 10)}`;
       reason = `Try again (${tries + 1} of ${MAX_TRIES})`;
     } else continue;
-    if (due >= end || onList.has(`${id}:${fkey}`)) continue;
-    const row = forSchedulers ? (fById.get(id) ? facilityTodo(fById.get(id), touch) : null) : cById.get(id) ? contactTodo(cById.get(id), fById, touch) : null;
+    const [kindKey, rawId] = [id.slice(0, 1), id.slice(2)];
+    if (stopped.has(rawId) || due >= end || onList.has(`${rawId}:${fkey}`)) continue;
+    const c = kindKey === "c" ? cById.get(rawId) : null;
+    const row = c ? { ...contactTodo(c, fById, touch), ...(forSchedulers ? { stage: ROLES.director.includes(c.role) ? "executive" : "department_head" } : {}) } : kindKey === "f" && fById.get(rawId) ? facilityTodo(fById.get(rawId), touch) : null;
     if (!row) continue;
     const day = due < start ? 0 : Math.min(6, Math.floor((due - start) / DAY));
     out.push({ ...row, day, step, fkey, reason: last.notes && touch === "call" ? `${reason}: ${String(last.notes).slice(0, 80)}` : reason });
@@ -386,6 +407,7 @@ function moreFor(play, ctx, limit = 8) {
     const keys = new Set((ctx.have || []).map((t) => `${t.refId}:${t.action}`));
     return fbRules.groupTodos(ctx.groups || [], { n: 1000, now: ctx.now }).filter((t) => !keys.has(`${t.refId}:${t.action}`) && !(ctx.removed || new Set()).has(t.refId)).slice(0, limit);
   }
+  if (play.startNew === false) return [];
   return peopleFor(play, { ...ctx, skip }).slice(0, limit);
 }
 

@@ -60,6 +60,13 @@ function knownFor(todo, { facility = null, contact = null, acts = [], buildingAc
     // Assisted living and senior care get the overtime version of the cold email.
     assisted: /assisted|senior|memory care|independent living|residential care|personal care/i.test(facility?.facilityType || ""),
     spokeOn: talk ? day(talk.at) : "",
+    // Where we are with them, in a few words: "Not reached out yet", or the last thing that happened.
+    status: (() => {
+      const last = acts[0] || (todo.kind === "contact" ? null : all[0]);
+      if (!last) return "Not reached out yet";
+      const what = OUTCOMES[last.outcome] || KIND[last.kind] || "Touched";
+      return `${what} ${day(last.at)}`;
+    })(),
   };
 }
 

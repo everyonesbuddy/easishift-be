@@ -271,7 +271,8 @@ exports.getWeek = async (req, res, next) => {
     const ctx = await context(new Date());
     const doc = await loadWeek(ctx);
     // New Facebook groups and people to message, and follow-ups as they come due, join the week on their own.
-    if (fill(doc, ctx, "facebook") + fill(doc, ctx, "followups")) await doc.save();
+    // So do calls and emails up to each list's target: a list never sits empty while there's someone to reach.
+    if (fill(doc, ctx, "facebook") + fill(doc, ctx, "followups") + fill(doc, ctx, "people")) await doc.save();
     // Government contract deadlines (questions and responses due soon), worked out fresh each time.
     const zone = require("../utils/hq/weeks").zone();
     const [gov, success] = await Promise.all([require("./hqGovController").deadlines(ctx.now, zone), require("./hqSuccessController").todos(ctx.now, zone)]);

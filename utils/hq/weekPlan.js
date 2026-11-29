@@ -178,7 +178,7 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
       total: facilities.length,
       of: "facilities",
       reasons: [
-        [facilities.length - live.length, "are customers, closed or companies"],
+        [facilities.length - live.length, "are customers, closed, groups or companies"],
         [count(live, (f) => !reach(f)), "have no scheduler email"],
         [count(live, (f) => reach(f) && !fresh(f._id)), `were ${done} in the last ${restDays} days`],
       ].filter(([n]) => n > 0),

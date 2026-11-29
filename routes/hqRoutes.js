@@ -50,6 +50,7 @@ router.get("/facilities", hq.listFacilities);
 router.post("/facilities", hq.createFacility);
 router.post("/facilities/starter-companies", hq.addStarterCompanies);
 router.post("/facilities/setup-groups", hq.setupGroupsRoute);
+router.get("/groups", hq.listGroups);
 router.get("/facilities/:id", hq.getFacility);
 router.patch("/facilities/:id", hq.updateFacility);
 router.delete("/facilities/:id", hq.deleteFacility);

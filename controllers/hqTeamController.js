@@ -25,7 +25,7 @@ exports.list = async (req, res, next) => {
         ...(counts.get(String(w.tenantId)) || { people: 0, seen7: 0, neverSeen: 0, lastSeenAt: null }),
       }))
       .sort((a, b) => Number(b.paid) - Number(a.paid) || (b.lastSeenAt ? new Date(b.lastSeenAt) : 0) - (a.lastSeenAt ? new Date(a.lastSeenAt) : 0));
-    res.json({ workspaces: rows });
+    res.json({ workspaces: await require("../utils/hq/places").withPlaces(rows) });
   } catch (err) {
     next(err);
   }

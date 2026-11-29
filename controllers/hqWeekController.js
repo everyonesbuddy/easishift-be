@@ -31,7 +31,7 @@ async function context(now) {
   const [plays, items, facilities, contacts, lastTouch, groups, people] = await Promise.all([
     HqPlaybookPlay.find({ active: true }).sort({ order: 1, createdAt: 1 }).lean(),
     HqContentItem.find({}).select("title status playId publishedAt dueDate channel format audience url notes owner").lean(),
-    HqFacility.find({}).select("name accountType placeholder group website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
+    HqFacility.find({}).select("name accountType placeholder group buildingsInGroup website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
     HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group").lean(), // people who left are off every list
     lastTouchMap(),
     HqFbGroup.find({}).lean(),
@@ -52,6 +52,18 @@ async function context(now) {
     .select("playId facilityId contactId at kind step outcome nextDate notes")
     .lean();
   return { week, plays, items, facilities, contacts, lastTouch, groups, people, counts, now, acts, stopped: plan.stoppedIds(acts, now), posts, spanOf, recent };
+}
+
+/** Groups with a paying building: time to talk about the rest. Never fails the page. */
+async function groupTodosFor(ctx) {
+  try {
+    const tenantIds = ctx.facilities.filter((f) => f.tenantId).map((f) => f.tenantId);
+    const ws = tenantIds.length ? await require("../utils/hq/productSignals").loadWorkspaces({ tenantIds }) : [];
+    const paid = new Set(ws.filter((w) => w.paid).map((w) => String(w.tenantId)));
+    return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, now: ctx.now, weekEnd: new Date(ctx.week.end) });
+  } catch {
+    return [];
+  }
 }
 
 /** Add to-dos so every play's list reaches its target. Returns how many were added. */
@@ -264,7 +276,8 @@ exports.getWeek = async (req, res, next) => {
     const zone = require("../utils/hq/weeks").zone();
     const [gov, success] = await Promise.all([require("./hqGovController").deadlines(ctx.now, zone), require("./hqSuccessController").todos(ctx.now, zone)]);
     const companies = require("../utils/hq/companies").companyTodos(ctx.facilities, { now: ctx.now, weekEnd: new Date(ctx.week.end) });
-    res.json({ ...(await view(doc, ctx)), gov, success, companies });
+    const groups = await groupTodosFor(ctx);
+    res.json({ ...(await view(doc, ctx)), gov, success, companies, groups });
   } catch (err) {
     next(err);
   }

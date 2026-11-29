@@ -1741,3 +1741,28 @@ test("groups: a group record above its buildings, and numbered placeholders for 
   assert.ok(plan.placeholders.every((p) => p.placeholder && p.accountType === "building"));
   assert.ok(!names.some((n) => n.startsWith("Solo")));
 });
+
+test("groups: a paying building opens the group conversation, with who to talk to", () => {
+  const { groupTodos, buildingStep } = require("../utils/hq/groups");
+  const now = new Date("2026-11-30T15:00:00Z");
+  const facilities = [
+    { _id: "g", name: "Cavalier Senior Living", group: "Cavalier Senior Living", accountType: "group", buildingsInGroup: 4 },
+    { _id: "s", name: "Silver Comet", group: "Cavalier Senior Living", tenantId: "t1" },
+    { _id: "b", name: "Cavalier · Facility 2", group: "cavalier senior living", placeholder: true },
+    { _id: "g2", name: "Quiet Group", group: "Quiet Group", accountType: "group", buildingsInGroup: 3 },
+    { _id: "q", name: "Quiet One", group: "Quiet Group" },
+  ];
+  const contacts = [
+    { _id: "e", name: "Ellen Fry", title: "Manager of Operations", role: "regional", facilityId: "g" },
+    { _id: "w", name: "Mr. Williams", title: "Dietary Manager", role: "dietary", facilityId: "s" },
+  ];
+  const todos = groupTodos({ facilities, contacts, paid: new Set(["t1"]), now });
+  assert.equal(todos.length, 1, "a group with no paying building isn't worked yet");
+  assert.equal(todos[0].title, "Talk to Ellen Fry");
+  assert.equal(todos[0].detail, "Silver Comet uses WiserShifts. 3 other buildings in Cavalier Senior Living.");
+  assert.equal(groupTodos({ facilities, contacts, paid: new Set(), now }).length, 0, "trial only: not yet");
+  assert.equal(groupTodos({ facilities: facilities.map((f) => (f._id === "g" ? { ...f, nextDate: new Date("2026-12-20") } : f)), contacts, paid: new Set(["t1"]), now }).length, 0, "a next step later on waits");
+  assert.equal(buildingStep(facilities[1], { paid: new Set(["t1"]) }).label, "Paying");
+  assert.equal(buildingStep(facilities[2], {}).key, "placeholder");
+  assert.equal(buildingStep({ _id: "x" }, { inside: new Map([["x", {}]]) }).key, "department_head");
+});

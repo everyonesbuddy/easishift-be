@@ -122,7 +122,7 @@ async function load(now, refresh) {
 exports.list = async (req, res, next) => {
   try {
     const now = new Date();
-    const customers = await load(now, req.query.refresh === "1");
+    const customers = await require("../utils/hq/places").withPlaces(await load(now, req.query.refresh === "1"));
     res.json({ customers, stages: cs.STAGES, todos: cs.todos(customers, { now }) });
   } catch (err) {
     next(err);

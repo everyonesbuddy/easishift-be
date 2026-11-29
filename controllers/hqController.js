@@ -303,13 +303,39 @@ exports.getFacility = async (req, res, next) => {
       HqActivity.find({ facilityId: facility._id }).sort({ at: -1 }).limit(100).lean(),
       facility.tenantId ? loadWorkspaces({ tenantIds: [facility.tenantId] }).then((w) => w[0] || null) : null,
       facility.group
-        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id } }).select("name city state tenantId tier stage accountType placeholder").sort({ accountType: -1, name: 1 }).limit(60).lean()
+        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id } }).select("name city state tenantId tier stage accountType placeholder lastCallDate").sort({ accountType: -1, name: 1 }).limit(60).lean()
         : [],
     ]);
-    // Group-level people (e.g. a regional VP) without a building.
-    const groupContacts = facility.group
-      ? await HqContact.find({ group: facility.group, facilityId: { $ne: facility._id } }).select("name title role email phone linkedin facilityName").limit(50).lean()
+    // The group record above this building (or this record, when it is the group).
+    const isGroup = facility.accountType === "group";
+    const groupRecord = !isGroup && facility.group ? await HqFacility.findOne({ accountType: "group", group: facility.group }).select("name group").lean() : null;
+    // Group-level people: at the group record, or with the group's name and no building.
+    const groupContacts = facility.group && !isGroup
+      ? await HqContact.find({ $or: [...(groupRecord ? [{ facilityId: groupRecord._id }] : []), { group: facility.group, facilityId: null }] }).select("name title role email phone linkedin facilityName facilityId").limit(50).lean()
       : [];
+    // A group's buildings: where each one is, and which pay.
+    let groupSummary = null;
+    if (isGroup) {
+      const { buildingStep } = require("../utils/hq/groups");
+      const { championBuildings } = require("../utils/hq/weekPlan");
+      const buildings = sameGroup.filter((b) => b.accountType !== "group" && b.accountType !== "company");
+      const [ws, acts, plays] = await Promise.all([
+        loadWorkspaces({ tenantIds: buildings.filter((b) => b.tenantId).map((b) => b.tenantId) }),
+        HqActivity.find({ facilityId: { $in: buildings.map((b) => b._id) } }).select("playId facilityId outcome at").lean(),
+        require("../models/hqPlaybookPlayModel").find({}).select("audience").lean(),
+      ]);
+      const paid = new Set(ws.filter((w) => w.paid).map((w) => String(w.tenantId)));
+      const inside = championBuildings(acts, plays);
+      for (const b of sameGroup) b.step = b.accountType === "group" ? null : buildingStep(b, { paid, inside });
+      groupSummary = {
+        buildings: buildings.length,
+        expected: facility.buildingsInGroup || null,
+        paying: buildings.filter((b) => b.step?.key === "paying").map((b) => b.name),
+        using: buildings.filter((b) => b.step?.key === "trial").map((b) => b.name),
+        departmentHeadIn: buildings.filter((b) => b.step?.key === "department_head").length,
+        placeholders: buildings.filter((b) => b.placeholder).length,
+      };
+    }
     const signals = await signalsFor([...contacts, ...groupContacts].map((c) => c.email));
     const withSignal = (c) => ({ ...c, signal: signals.get(c.email) || null });
     res.json({
@@ -319,6 +345,8 @@ exports.getFacility = async (req, res, next) => {
       activities,
       workspace,
       sameGroup,
+      groupRecord,
+      groupSummary,
     });
   } catch (err) {
     next(err);
@@ -330,8 +358,32 @@ exports.createFacility = async (req, res, next) => {
     const body = pick(req.body, FACILITY_FIELDS);
     if (!String(body.name || "").trim()) return res.status(400).json({ message: "name is required" });
     body.domain = domainOf(body.website);
+    if (body.accountType === "group" && !String(body.group || "").trim()) body.group = String(body.name).trim();
     const facility = await HqFacility.create({ ...body, source: "manual" });
+    await ensureGroupRecord(facility);
     res.status(201).json({ facility });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * A building put in a group gets the group's record if there isn't one yet,
+ * so "Silver Comet's group is Cavalier Senior Living" is all it takes.
+ */
+async function ensureGroupRecord(f) {
+  const name = String(f?.group || "").trim();
+  if (!name || f.accountType === "company") return;
+  if (f.accountType === "group") return;
+  const exists = await HqFacility.exists({ accountType: "group", group: new RegExp(`^${escapeRe(name)}$`, "i") });
+  if (!exists) await HqFacility.create({ name, group: name, accountType: "group", state: f.state || "", source: "manual" });
+}
+
+/** GET /hq/groups: every group of facilities, for picking one. */
+exports.listGroups = async (req, res, next) => {
+  try {
+    const groups = await HqFacility.find({ accountType: "group" }).select("name group buildingsInGroup").sort({ name: 1 }).lean();
+    res.json({ groups: groups.map((g) => ({ _id: String(g._id), name: g.name, group: g.group || g.name, buildingsInGroup: g.buildingsInGroup || null })) });
   } catch (err) {
     next(err);
   }
@@ -384,6 +436,7 @@ exports.updateFacility = async (req, res, next) => {
     if (body.name && !/ · Facility \d+$/.test(body.name) && body.placeholder === undefined) body.placeholder = false;
     const facility = await HqFacility.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }).lean();
     if (!facility) return res.status(404).json({ message: "Not found" });
+    await ensureGroupRecord(facility);
     res.json({ facility });
   } catch (err) {
     next(err);
@@ -403,6 +456,10 @@ exports.listContacts = async (req, res, next) => {
     }
     if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "administrator", "regional", "owner"] } : role === "champions" ? { $in: CHAMPIONS } : role;
     if (group) filter.group = group;
+    // Level: people at a group of facilities (the group record, or a group name and no building), or at a building.
+    const groupIds = await HqFacility.find({ accountType: "group" }).distinct("_id");
+    if (req.query.level === "group") filter.$and = [...(filter.$and || []), { $or: [{ facilityId: { $in: groupIds } }, { facilityId: null, group: { $nin: ["", null] } }] }];
+    if (req.query.level === "building") filter.$and = [...(filter.$and || []), { facilityId: { $ne: null, $nin: groupIds } }];
     if (engaged === "1") {
       const clickers = await HqEmailSignal.find({ humanClicks: { $gt: 0 } }).select("email").lean();
       filter.email = { $in: clickers.map((c) => c.email) };
@@ -412,7 +469,9 @@ exports.listContacts = async (req, res, next) => {
       HqContact.countDocuments(filter),
     ]);
     const signals = await signalsFor(rows.map((r) => r.email));
-    const contacts = rows.map((r) => ({ ...r, signal: signals.get(r.email) || null }));
+    const gid = new Set(groupIds.map(String));
+    const level = (r) => (r.facilityId ? (gid.has(String(r.facilityId)) ? "group" : "building") : r.group ? "group" : "");
+    const contacts = rows.map((r) => ({ ...r, level: level(r), signal: signals.get(r.email) || null }));
     if (engaged === "1") contacts.sort((a, b) => (b.signal?.humanClicks || 0) - (a.signal?.humanClicks || 0));
     res.json({ total, page, limit, roleLabels: LABELS, contacts });
   } catch (err) {

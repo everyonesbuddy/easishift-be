@@ -169,6 +169,7 @@ function subscriptionSummary(subs, year) {
     const price = s.items?.data?.[0]?.price || {};
     return {
       id: s.id,
+      tenantId: s.metadata?.tenantId || c.metadata?.tenantId || "",
       test: monthlyValue(s) > 0 && monthlyValue(s) < 1, // a few cents a month: almost certainly a test checkout
       customerId: customerId(s.customer),
       customer: c.name || c.email || (typeof s.customer === "string" ? s.customer : ""),

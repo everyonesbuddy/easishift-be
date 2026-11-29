@@ -23,6 +23,7 @@ require("../models/hqWorkspaceTagModel").find = () => ({ select: () => ({ lean: 
   const realFind = HqFacility.find;
   HqFacility.find = function (q, ...rest) {
     if (q && q.name && q.name.$exists) return { select: () => ({ lean: async () => [] }) };
+    if (q && q.$or && q.$or.some((x) => x.name instanceof RegExp && /cavalier/.test(x.name.source))) return { lean: async () => [], select: () => ({ lean: async () => [] }) };
     return realFind.call(this, q, ...rest);
   };
 }
@@ -32,6 +33,7 @@ require("../models/hqWorkspaceTagModel").find = () => ({ select: () => ({ lean: 
   const realFind = HqContact.find;
   HqContact.find = function (q, ...rest) {
     if (q && q.role === "other" && q.title) return { select: () => ({ lean: async () => [] }) };
+    if (q && q.$or && q.$or.some((x) => x.name instanceof RegExp && /ellen/.test(x.name.source))) return { select: () => ({ lean: async () => [] }) };
     return realFind.call(this, q, ...rest);
   };
 }
@@ -1769,4 +1771,36 @@ test("groups: a paying building opens the group conversation, with who to talk t
   assert.equal(buildingStep(facilities[1], { paid: new Set(["t1"]) }).label, "Paying");
   assert.equal(buildingStep(facilities[2], {}).key, "placeholder");
   assert.equal(buildingStep({ _id: "x" }, { inside: new Map([["x", {}]]) }).key, "department_head");
+});
+
+test("Cavalier cleanup: one group, Silver Comet one facility in it, people at the right level", () => {
+  const { planCavalier } = require("../utils/hq/cleanupCavalierV27");
+  const plan = planCavalier({
+    facilities: [
+      { _id: "sg", name: "Silver Comet", group: "Silver Comet", accountType: "group" },
+      { _id: "s1", name: "Silver Comet", group: "Silver Comet", tenantId: "t1", city: "" },
+      { _id: "s2", name: "Silver Comet Assisted Living", group: "Cavalier Senior Living", city: "Atlanta", frontDeskPhone: "404-555-0100" },
+      { _id: "cg", name: "Cavalier Senior Living", group: "Cavalier Senior Living", accountType: "group" },
+      { _id: "ce", name: "Cavalier Senior Living", group: "Cavalier Senior Living" },
+      { _id: "cp", name: "Cavalier Senior Living · Facility 2", group: "Cavalier Senior Living", placeholder: true },
+    ],
+    contacts: [
+      { _id: "e", name: "Ellen Fry", facilityId: "ce" },
+      { _id: "m", name: "Melanie Hendricks", facilityId: "s2" },
+      { _id: "a", name: "Amanda Cole", facilityId: "sg" },
+      { _id: "x", name: "Amanda Elsewhere", facilityId: "zz", group: "Other Group" },
+    ],
+  });
+  assert.equal(plan.keepGroupId, "cg");
+  assert.equal(plan.silverId, "s1", "the one with the workspace is kept");
+  assert.deepEqual(plan.remove.sort(), ["ce", "s2", "sg"], "placeholders stay");
+  assert.deepEqual(plan.update.find((u) => u.id === "s1").set, { city: "Atlanta", frontDeskPhone: "404-555-0100", group: "Cavalier Senior Living", placeholder: false, accountType: "building" });
+  assert.deepEqual(plan.moveContacts.map((m) => `${m.id}:${m.to}`), ["e:group", "m:silver", "a:silver"], "an Amanda elsewhere isn't touched");
+
+  // Nothing but a Silver Comet group record: it becomes the facility, and the Cavalier group is made.
+  const p2 = planCavalier({ facilities: [{ _id: "sg", name: "Silver Comet", group: "Silver Comet", accountType: "group", tenantId: "t1" }], contacts: [] });
+  assert.ok(p2.createGroup && p2.createGroup.name === "Cavalier Senior Living");
+  assert.equal(p2.silverId, "sg");
+  assert.deepEqual(p2.remove, []);
+  assert.equal(p2.update.find((u) => u.id === "sg").set.accountType, "building");
 });

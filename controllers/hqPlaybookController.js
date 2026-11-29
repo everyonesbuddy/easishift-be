@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 24;
+const SEED_VERSION = 25;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -112,6 +112,7 @@ async function runSeed() {
   if (version < 22) await migrateV22();
   if (version < 23) await migrateV23();
   if (version < 24) await migrateV24();
+  if (version < 25) await migrateV25();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -138,6 +139,24 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
+}
+
+/**
+ * Version 25: front desk first. The call campaigns are named for the order
+ * they run in, their steps say so, and cold email to executive directors
+ * pauses. Only text you never edited changes.
+ */
+async function migrateV25() {
+  const v25 = require("../utils/hq/playbookFrontDeskV25");
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const plays = await HqPlaybookPlay.find({}).select("seedKey title when steps active").lean();
+  for (const p of plays || []) {
+    const t = v25.PLAY_TEXT[p.seedKey];
+    const set = {};
+    if (t) for (const [f, { from, to }] of Object.entries(t)) if (from.some((x) => same(x, p[f]))) set[f] = to;
+    if (v25.PAUSE.includes(p.seedKey) && p.active !== false) set.active = false;
+    if (Object.keys(set).length) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
+  }
 }
 
 /**

@@ -33,9 +33,13 @@ test("calls to department heads: named ones first, then the front desk of other 
   assert.deepEqual(list.map((t) => `${t.kind}:${t.refId}`), ["contact:c2", "facility:f1", "facility:f3"], "one department head per building, the ED isn't a champion, Silver Pines' front desk is skipped");
   assert.equal(list[0].phone, "555-0202");
 
-  // The executive director call only reaches executive directors and administrators now.
-  const ed = plan.peopleFor({ channel: "calls", audience: ["director"] }, { facilities, contacts, now });
-  assert.deepEqual(ed.map((t) => t.refId), ["c3"]);
+  // The executive director call only reaches executive directors and administrators, and only once a department head is in.
+  const plays = [{ _id: "fd", audience: ["scheduler"] }, { _id: "ed", audience: ["director"] }];
+  const edPlay = { channel: "calls", audience: ["director"] };
+  assert.deepEqual(plan.peopleFor(edPlay, { facilities, contacts, now, plays, acts: [] }).map((t) => t.refId), []);
+  assert.deepEqual(plan.peopleFor(edPlay, { facilities, contacts, now, plays, acts: [{ playId: "fd", facilityId: "f3", outcome: "voicemail", at: now }] }).map((t) => t.refId), [], "a voicemail isn't a department head in");
+  assert.deepEqual(plan.peopleFor(edPlay, { facilities, contacts, now, plays, acts: [{ playId: "fd", facilityId: "f3", outcome: "reached", at: now }] }).map((t) => t.refId), ["c3"]);
+  assert.deepEqual(plan.peopleFor(edPlay, { facilities, contacts, now, plays, acts: [{ playId: "ed", facilityId: "f3", outcome: "reached", at: now }] }).map((t) => t.refId), [], "talking to the executive director isn't a department head in");
 });
 
 test("version 24 scripts: what This week looks for is there", () => {

@@ -12,7 +12,11 @@ const hqFacilitySchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     // A building we sell to, or a company that serves many buildings (a contract dining or
     // housekeeping firm, a multi-building operator). Companies stay off the building call lists.
-    accountType: { type: String, enum: ["building", "company"], default: "building" },
+    // "group": a group of facilities (an operator or management company): a level above its
+    // buildings, which share its `group` name. Groups and companies aren't called as a front desk.
+    accountType: { type: String, enum: ["building", "company", "group"], default: "building" },
+    // A building made from a group's count before we knew its name ("… · Facility 2"): rename it.
+    placeholder: { type: Boolean, default: false },
     city: { type: String, trim: true, default: "" },
     state: { type: String, trim: true, default: "" },
     timeZone: { type: String, trim: true, default: "" },

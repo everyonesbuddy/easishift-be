@@ -17,6 +17,15 @@ const ago = (d) => new Date(NOW - d * DAY);
 
 // There's no database in tests: unless a test stubs it, no workspace is tagged as a test or demo.
 require("../models/hqWorkspaceTagModel").find = () => ({ select: () => ({ lean: async () => [] }), lean: async () => [] });
+// …unless a test stubs it, no facility is in a group (playbook v26 sets groups up)…
+{
+  const HqFacility = require("../models/hqFacilityModel");
+  const realFind = HqFacility.find;
+  HqFacility.find = function (q, ...rest) {
+    if (q && q.name && q.name.$exists) return { select: () => ({ lean: async () => [] }) };
+    return realFind.call(this, q, ...rest);
+  };
+}
 // …and, unless a test stubs it, no contact needs its role filled in (playbook v24).
 {
   const HqContact = require("../models/hqContactModel");
@@ -1663,7 +1672,7 @@ test("playbook v25: front desk first; renamed only where untouched, cold ED emai
   HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 24 } } : null);
   HqSync.updateOne = async () => ({});
   HqPlaybookPlay.find = () => q(plays);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && !sets.has(f._id) && sets.set(f._id, u.$set); // v25's change (v26 runs after it)
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {
@@ -1675,5 +1684,65 @@ test("playbook v25: front desk first; renamed only where untouched, cold ED emai
   assert.equal(sets.get("ld").steps, undefined, "your steps stay");
   assert.match(sets.get("ld").when, /^Only after a department head/);
   assert.equal(sets.get("hp").active, false);
-  assert.equal(sets.has("op"), false, "operator emails keep running");
+  assert.notEqual(sets.get("op")?.active, false, "operator emails keep running");
 });
+
+test("playbook v26: one calls list; the executive director campaign turns off; no new operator emails", async () => {
+  const v16 = require("../utils/hq/playbookNamesV16");
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const HqSync = require("../models/hqSyncModel");
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
+  const mine = { label: "My opener", body: "Hi" };
+  const plays = [
+    { _id: "fd", seedKey: "calls-front-desk", title: v16.CAMPAIGNS["calls-front-desk"].title, steps: v16.CAMPAIGNS["calls-front-desk"].steps, scripts: [mine] },
+    { _id: "ld", seedKey: "calls-leadership", active: true },
+    { _id: "op", seedKey: "email-operator", active: true },
+    { _id: "mine", seedKey: null, title: "Calls: my own list", active: true },
+  ];
+  const sets = new Map();
+  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
+  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 25 } } : null);
+  HqSync.updateOne = async () => ({});
+  HqPlaybookPlay.find = () => q(plays);
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
+  try {
+    await require("../controllers/hqPlaybookController").ensureSeeded();
+  } finally {
+    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
+  }
+  const fd = sets.get("fd");
+  assert.equal(fd.title, "Calls (reach a department head)", "the v16 name is ours too, so it changes");
+  assert.deepEqual(fd.steps, v26.STEPS);
+  assert.equal(fd.scripts[0].label, "My opener", "yours stay first");
+  assert.ok(fd.scripts.some((x) => /^Executive director · 1\. Their department head sent you/.test(x.label)));
+  assert.equal(sets.get("ld").active, false);
+  assert.equal(sets.get("op").startNew, false);
+  assert.equal(sets.get("op").active, undefined, "its follow-ups keep going");
+  assert.equal(sets.has("mine"), false);
+});
+
+test("groups: every facility sits in a group; placeholders for the ones we only count", () => {
+  const { planGroups, newGroup, MAX_PLACEHOLDERS } = require("../utils/hq/groups");
+  const plan = planGroups([
+    { _id: "a", name: "Prestige Healthcare Administrative Services", group: "Prestige Healthcare Administrative Services, Inc.", buildingsInGroup: 3, tier: 1 },
+    { _id: "b", name: "Oak Manor", group: "Sunrise", buildingsInGroup: 3, tier: 2 },
+    { _id: "c", name: "Elm Court", group: "sunrise", tier: 3 },
+    { _id: "d", name: "Silver Comet", city: "Atlanta", state: "GA" },
+    { _id: "e", name: "Maple House", city: "Dayton", state: "OH" },
+    { _id: "e2", name: "Maple House", city: "Macon", state: "GA" },
+    { _id: "g", name: "Big Chain", group: "Big Chain", buildingsInGroup: 300, accountType: "group" },
+    { _id: "h", name: "HSG", group: "HSG", accountType: "company", buildingsInGroup: 40 },
+  ]);
+  assert.deepEqual(plan.assign, [{ id: "d", group: "Silver Comet" }, { id: "e", group: "Maple House (Dayton, OH)" }, { id: "e2", group: "Maple House (Macon, GA)" }], "a building on its own is a group of one");
+  assert.deepEqual(plan.groups.map((g) => [g.name, g.buildingsInGroup]), [["Prestige Healthcare Administrative Services, Inc.", 3], ["Sunrise", 3], ["Silver Comet", 1], ["Maple House (Dayton, OH)", 1], ["Maple House (Macon, GA)", 1]]);
+  const names = plan.placeholders.map((p) => p.name);
+  assert.deepEqual(names.filter((n) => n.startsWith("Prestige")), [2, 3].map((i) => `Prestige Healthcare Administrative Services, Inc. · Facility ${i}`), "the record we have is facility 1");
+  assert.deepEqual(names.filter((n) => n.startsWith("Sunrise")), ["Sunrise · Facility 3"]);
+  assert.equal(names.filter((n) => n.startsWith("Big Chain")).length, MAX_PLACEHOLDERS);
+  assert.ok(!names.some((n) => n.startsWith("HSG")), "a contract-services company isn't a group");
+  const ng = newGroup({ name: "Cavalier Senior Living", facilities: 4, state: "GA" });
+  assert.equal(ng.group.buildingsInGroup, 4);
+  assert.deepEqual(ng.placeholders.map((p) => p.name), [1, 2, 3, 4].map((i) => `Cavalier Senior Living · Facility ${i}`));
+});
+

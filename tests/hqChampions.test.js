@@ -51,3 +51,31 @@ test("version 24 scripts: what This week looks for is there", () => {
   assert.ok(v24.REFERRAL_PLAY.scripts.length >= 3);
   for (const b of Object.values(v24.BUYERS)) assert.ok(b.name && b.who);
 });
+
+test("one calls list: executive directors where a department head is in, then department heads, then front desks; follow-ups by person", () => {
+  const now = new Date("2026-11-30T15:00:00Z");
+  const calls = { _id: "fd", channel: "calls", audience: ["scheduler"], weeklyTarget: 10, countsFrom: "activities", active: true };
+  const facilities = [
+    { _id: "f1", name: "Oak Manor", frontDeskPhone: "555-0100", tier: 1 },
+    { _id: "f2", name: "Silver Pines", frontDeskPhone: "555-0200", tier: 1 },
+    { _id: "g1", name: "Sunrise", accountType: "group", frontDeskPhone: "555-0900", tier: 1 },
+    { _id: "p1", name: "Sunrise · Facility 2", group: "Sunrise", placeholder: true, tier: 1 },
+  ];
+  const contacts = [
+    { _id: "ed2", name: "Eve", role: "executive_director", facilityId: "f2", phone: "555-0299" },
+    { _id: "don2", name: "Ann", role: "don", facilityId: "f2", phone: "555-0201" },
+  ];
+  const acts = [{ _id: "a1", playId: "fd", kind: "call", contactId: "don2", facilityId: "f2", outcome: "reached", at: new Date("2026-11-25T15:00:00Z") }];
+  const list = plan.todosFor(calls, { facilities, contacts, acts, plays: [calls], now, lastTouch: new Map([["don2", new Date("2026-11-25T15:00:00Z")]]) });
+  assert.deepEqual(list.map((t) => `${t.stage}:${t.refId}`), ["executive:ed2", "front_desk:f1", "front_desk:p1"], "the group record is never a front desk");
+  assert.match(list[0].detail, /Department head: Talked Nov 25/);
+  assert.equal(list[2].needsPhone, true);
+
+  // A call-back with the DON comes back as a call to the DON, not the building.
+  const cb = [{ _id: "a2", playId: "fd", kind: "call", contactId: "don2", facilityId: "f2", outcome: "callback", nextDate: new Date("2026-12-02T15:00:00Z"), at: new Date("2026-11-30T14:00:00Z") }];
+  const ups = plan.followUpTodos(calls, { acts: cb, facilities, contacts, now, weekStart: new Date("2026-11-30T05:00:00Z"), weekEnd: new Date("2026-12-07T05:00:00Z") });
+  assert.deepEqual(ups.map((t) => `${t.kind}:${t.refId}:${t.stage}:${t.reason}`), ["contact:don2:department_head:Call back"]);
+
+  // A campaign that stopped taking new people still gets its follow-ups.
+  assert.equal(plan.todosFor({ ...calls, startNew: false }, { facilities, contacts, acts, plays: [calls], now }).length, 0);
+});

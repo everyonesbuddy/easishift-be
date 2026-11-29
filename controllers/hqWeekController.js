@@ -31,7 +31,7 @@ async function context(now) {
   const [plays, items, facilities, contacts, lastTouch, groups, people] = await Promise.all([
     HqPlaybookPlay.find({ active: true }).sort({ order: 1, createdAt: 1 }).lean(),
     HqContentItem.find({}).select("title status playId publishedAt dueDate channel format audience url notes owner").lean(),
-    HqFacility.find({}).select("name accountType city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
+    HqFacility.find({}).select("name accountType placeholder group website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
     HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group").lean(), // people who left are off every list
     lastTouchMap(),
     HqFbGroup.find({}).lean(),
@@ -149,10 +149,10 @@ async function view(doc, ctx) {
     const f = facById.get(String(t.refId));
     const phone = f?.frontDeskPhone || f?.scheduler?.phone || "";
     const isCall = playById.get(String(t.playId))?.channel === "calls";
-    return phone ? { phone } : isCall ? { needsPhone: true, website: f?.website || "", place: [f?.city, f?.state].filter(Boolean).join(", ") } : {};
+    return phone ? { phone } : isCall ? { needsPhone: true, website: f?.website || "", place: [f?.city, f?.state].filter(Boolean).join(", "), placeholder: Boolean(f?.placeholder), group: f?.group || "" } : {};
   };
   const todo = (t) => {
-    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "" };
+    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, stage: t.stage || "", ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "" };
     if (t.kind === "content") {
       const i = itemById.get(String(t.refId));
       if (!i) return null; // the piece was deleted

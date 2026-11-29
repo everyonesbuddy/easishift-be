@@ -87,21 +87,28 @@ const GROUP_ROLES = ["regional", "owner", "executive_director", "administrator"]
  * moment to talk about its other buildings ("Silver Comet uses it"). Each
  * group's next step when it's due, else a nudge to plan one. Groups with no
  * paying building aren't worked yet: their buildings are, one by one.
- * paid: Set of tenantIds on a paid plan.
+ * paid: Set of tenantIds on a paid plan; inside: facilities with a
+ * department head in (talked, booked or replied). A group opens when one
+ * facility pays, or department heads are in at two or more.
  */
-function groupTodos({ facilities = [], contacts = [], paid = new Set(), now = new Date(), weekEnd = new Date(now.getTime() + 7 * DAY) } = {}) {
+function groupTodos({ facilities = [], contacts = [], paid = new Set(), inside = new Map(), now = new Date(), weekEnd = new Date(now.getTime() + 7 * DAY) } = {}) {
   const out = [];
   for (const g of facilities) {
     if (g.accountType !== "group" || DONE.test(g.stage || "")) continue;
     const key = norm(g.group || g.name);
     const buildings = facilities.filter((f) => f.accountType !== "group" && f.accountType !== "company" && norm(f.group) === key);
     const paying = buildings.filter((f) => f.tenantId && paid.has(String(f.tenantId)));
-    if (!paying.length) continue;
-    const others = Math.max(buildings.filter((f) => !f.tenantId).length, (Number(g.buildingsInGroup) || 0) - buildings.filter((f) => f.tenantId).length);
+    // Department heads in at two or more of its facilities is proof too ("your DONs at A and B are using it").
+    const dhIn = buildings.filter((f) => !paying.includes(f) && (inside.has(String(f._id)) || f.tenantId));
+    if (!paying.length && dhIn.length < 2) continue;
+    const others = Math.max(buildings.length, Number(g.buildingsInGroup) || 0) - paying.length;
     if (others <= 0) continue;
     const people = contacts.filter((c) => String(c.facilityId) === String(g._id)).sort((a, b) => (GROUP_ROLES.indexOf(a.role) + 1 || 9) - (GROUP_ROLES.indexOf(b.role) + 1 || 9));
     const who = people[0];
-    const proof = `${paying.map((f) => f.name).slice(0, 3).join(", ")}${paying.length > 3 ? ` and ${paying.length - 3} more` : ""} ${paying.length === 1 ? "uses" : "use"} WiserShifts`;
+    const list = (fs) => `${fs.map((f) => f.name).slice(0, 3).join(", ")}${fs.length > 3 ? ` and ${fs.length - 3} more` : ""}`;
+    const proof = paying.length
+      ? `${list(paying)} ${paying.length === 1 ? "uses" : "use"} WiserShifts`
+      : `Department heads are in at ${list(dhIn)}`;
     const base = { refId: String(g._id), name: g.name, proof, others, person: who ? [who.name, who.title].filter(Boolean).join(", ") : "" };
     if (g.nextDate && new Date(g.nextDate) < weekEnd) {
       const late = new Date(g.nextDate) < new Date(now.getTime() - DAY / 2);

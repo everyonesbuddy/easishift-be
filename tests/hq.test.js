@@ -1720,7 +1720,7 @@ test("playbook v26: one calls list; the executive director campaign turns off; n
   assert.ok(fd.scripts.some((x) => /^Executive director · 1\. Their department head sent you/.test(x.label)));
   assert.equal(sets.get("ld").active, false);
   assert.equal(sets.get("op").startNew, false);
-  assert.equal(sets.get("op").active, undefined, "its follow-ups keep going");
+  assert.equal(sets.get("op").active, false, "v29 then turns it off altogether");
   assert.equal(sets.has("mine"), false);
 });
 
@@ -1767,6 +1767,11 @@ test("groups: a paying building opens the group conversation, with who to talk t
   assert.equal(todos[0].title, "Talk to Ellen Fry");
   assert.equal(todos[0].detail, "Silver Comet uses WiserShifts. 3 other buildings in Cavalier Senior Living.");
   assert.equal(groupTodos({ facilities, contacts, paid: new Set(), now }).length, 0, "trial only: not yet");
+  // Department heads in at two facilities opens it too.
+  const two = [...facilities, { _id: "s3", name: "Oak Hall", group: "Cavalier Senior Living" }];
+  const t2 = groupTodos({ facilities: two, contacts, paid: new Set(), inside: new Map([["s", {}], ["s3", {}]]), now });
+  assert.equal(t2.length, 1);
+  assert.match(t2[0].detail, /^Department heads are in at Silver Comet, Oak Hall\. 4 other buildings/);
   assert.equal(groupTodos({ facilities: facilities.map((f) => (f._id === "g" ? { ...f, nextDate: new Date("2026-12-20") } : f)), contacts, paid: new Set(["t1"]), now }).length, 0, "a next step later on waits");
   assert.equal(buildingStep(facilities[1], { paid: new Set(["t1"]) }).label, "Paying");
   assert.equal(buildingStep(facilities[2], {}).key, "placeholder");

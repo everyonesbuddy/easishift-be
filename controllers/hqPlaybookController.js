@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 28;
+const SEED_VERSION = 29;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -116,6 +116,7 @@ async function runSeed() {
   if (version < 26) await migrateV26();
   if (version < 27) await migrateV27();
   if (version < 28) await migrateV28();
+  if (version < 29) await migrateV29();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -186,6 +187,16 @@ async function migrateV27() {
   } catch (err) {
     console.error("[hq] Cavalier cleanup failed:", err.message);
   }
+}
+
+/**
+ * Version 29: cold email to companies with several buildings is off. Groups
+ * are reached through their facilities, and the group conversation comes
+ * from This week's Groups block once facilities in the group are in.
+ */
+async function migrateV29() {
+  const plays = await HqPlaybookPlay.find({}).select("seedKey active").lean();
+  for (const p of plays || []) if (p.seedKey === "email-operator" && p.active !== false) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { active: false } });
 }
 
 /**

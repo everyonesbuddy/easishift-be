@@ -11,8 +11,10 @@ const fbRules = require("./facebook");
 const TOUCH = { calls: "call", email: "email", linkedin: "linkedin" };
 // Don't put someone back on the list this soon after the last touch.
 const REST_DAYS = { call: 14, email: 30, linkedin: 30 };
-// Leadership roles each buyer covers.
-const ROLES = { director: ["executive_director", "administrator", "don"], operator: ["regional", "owner"] };
+// The roles each buyer covers. Department heads (the DON, staffing
+// coordinator, dietary manager) are the champions; the executive director
+// or administrator signs off.
+const ROLES = { scheduler: require("./roles").CHAMPIONS, director: ["executive_director", "administrator"], operator: ["regional", "owner"] };
 // Facilities that shouldn't be cold-called any more.
 const DONE_STAGE = /won|customer|signed|not interested|do not|dnc|closed|lost|dead/i;
 const STATUS_ORDER = ["ready", "scheduled", "drafting", "idea"];
@@ -77,12 +79,23 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
   const tierOf = (f) => f?.tier || 9;
 
   if ((play.audience || []).includes("scheduler")) {
+    // Department heads we already have a name for come first, called or
+    // emailed directly; then the front desk of buildings where we don't.
+    const champions = new Set(ROLES.scheduler);
+    const reachC = (c) => (touch === "call" ? c.phone || phoneOf(fById.get(String(c.facilityId)) || {}) : touch === "email" ? c.email : c.linkedin);
+    const named = contacts
+      .filter((c) => champions.has(c.role) && c.facilityId && open(fById.get(String(c.facilityId))) && reachC(c) && !skip.has(String(c._id)) && fresh(c._id) && fresh(c.facilityId))
+      .sort((a, b) => tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)));
+    const covered = new Set(contacts.filter((c) => champions.has(c.role) && c.facilityId).map((c) => String(c.facilityId)));
     const reach = (f) => (touch === "call" ? phoneOf(f) : touch === "email" ? f.scheduler?.email : "");
     const due = (f) => (f.nextDate && (!weekEnd || new Date(f.nextDate) < weekEnd) ? 0 : 1);
-    return facilities
-      .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id))
+    const desks = facilities
+      .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id) && (!covered.has(String(f._id)) || !named.some((c) => String(c.facilityId) === String(f._id))))
       .sort((a, b) => due(a) - due(b) || tierOf(a) - tierOf(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
       .map((f) => facilityTodo(f, touch));
+    const one = new Set();
+    const firstPerBuilding = named.filter((c) => (one.has(String(c.facilityId)) ? false : one.add(String(c.facilityId))));
+    return [...firstPerBuilding.map((c) => ({ ...contactTodo(c, fById, touch), phone: touch === "call" ? reachC(c) : "" })), ...desks];
   }
 
   const roles = new Set((play.audience || []).flatMap((a) => ROLES[a] || []));
@@ -128,7 +141,7 @@ function whyShort(play, { facilities = [], contacts = [], lastTouch = new Map(),
   const leaders = contacts.filter((c) => roles.has(c.role));
   const reach = (c) => (touch === "call" ? c.phone || phoneOf(fById.get(String(c.facilityId)) || {}) : touch === "email" ? c.email : c.linkedin);
   const live = leaders.filter((c) => !c.facilityId || !fById.has(String(c.facilityId)) || open(fById.get(String(c.facilityId))));
-  const who = (play.audience || []).includes("operator") && !(play.audience || []).includes("director") ? "regional leaders and owners" : "DONs, EDs and administrators";
+  const who = (play.audience || []).includes("operator") && !(play.audience || []).includes("director") ? "regional leaders and owners" : "executive directors and administrators";
   return {
     total: leaders.length,
     of: who,

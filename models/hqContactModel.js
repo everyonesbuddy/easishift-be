@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 
-const ROLES = ["executive_director", "administrator", "don", "regional", "owner", "scheduler", "other"];
+const ROLES = ["executive_director", "administrator", "don", "regional", "owner", "scheduler", "dietary", "housekeeping", "dept_head", "other"];
 
 /** HQ: a person at a facility or group we market to (executives mostly). */
 const hqContactSchema = new mongoose.Schema(

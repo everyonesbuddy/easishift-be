@@ -9,7 +9,7 @@
  * `key` is stable, so an item marked done stays hidden until the facts
  * behind it change (see doneKeys).
  */
-const { LEADERSHIP } = require("./roles");
+const { LEADERSHIP, CHAMPIONS } = require("./roles");
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysSince = (d, now) => (d ? (now - new Date(d)) / DAY : Infinity);
@@ -21,7 +21,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Which buyer page an item belongs on, from a person's role. */
 const audiencesFor = (role) =>
-  role === "scheduler" ? ["scheduler"] : ["regional", "owner"].includes(role) ? ["operator"] : LEADERSHIP.includes(role) ? ["director"] : ["scheduler", "director"];
+  CHAMPIONS.includes(role) ? ["scheduler"] : ["regional", "owner"].includes(role) ? ["operator"] : LEADERSHIP.includes(role) ? ["director"] : ["scheduler", "director"];
 
 const ROLE_ORDER = ["don", "executive_director", "administrator", "regional", "owner"];
 const pickLeader = (contacts = []) =>

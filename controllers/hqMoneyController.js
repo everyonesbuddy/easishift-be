@@ -121,6 +121,11 @@ exports.getMoney = async (req, res) => {
     const nudges = subIds.length ? await HqMoneyNudge.find({ subscriptionId: { $in: subIds }, test: false }).sort({ createdAt: -1 }).lean() : [];
     const lastNudge = {};
     for (const n of nudges) if (!lastNudge[n.subscriptionId]) lastNudge[n.subscriptionId] = { at: n.createdAt, to: n.to, by: n.by };
+    // Which building (and group) each subscription belongs to: by the tenant on it, else its Stripe customer.
+    const subsList = st.subs?.list || [];
+    const byCustomer = new Map((await Tenant.find({ stripeCustomerId: { $in: subsList.map((x) => x.customerId).filter(Boolean) } }).select("stripeCustomerId").lean()).map((t) => [t.stripeCustomerId, String(t._id)]));
+    for (const x of subsList) if (!x.tenantId && byCustomer.has(x.customerId)) x.tenantId = byCustomer.get(x.customerId);
+    const places = await require("../utils/hq/places").placesByTenant(subsList.map((x) => x.tenantId));
     const pl = money.profitAndLoss({ year, income: st.income, expenses: list, now });
     const thisMonth = pl.months.find((m) => m.current) || pl.months[pl.months.length - 1];
     const usualMonthly = list.reduce((a, e) => a + (e.cadence === "monthly" && (!e.endMonth || e.endMonth >= thisMonth.month) ? Number(e.amount) || 0 : e.cadence === "yearly" ? (Number(e.amount) || 0) / 12 : 0), 0);
@@ -140,7 +145,7 @@ exports.getMoney = async (req, res) => {
       failing: st.subs?.failing || 0,
       atRisk: st.subs?.atRisk || 0,
       hidden: st.hidden || [],
-      subscriptions: (st.subs?.list || []).map((x) => ({ ...x, ...(lastNudge[x.id] ? { lastNudge: lastNudge[x.id] } : {}), ...(st.timing ? { payments: st.timing[x.id] || { lastPaid: null, open: null, latePaid: 0, paidCount: 0 } } : {}) })),
+      subscriptions: (st.subs?.list || []).map((x) => ({ ...x, place: places.get(String(x.tenantId)) || null, ...(lastNudge[x.id] ? { lastNudge: lastNudge[x.id] } : {}), ...(st.timing ? { payments: st.timing[x.id] || { lastPaid: null, open: null, latePaid: 0, paidCount: 0 } } : {}) })),
       cash: st.cash || null,
       overdue: st.timing ? Object.values(st.timing).filter((t) => t.open && t.open.daysOverdue > 0).length : null,
       expenses: list,

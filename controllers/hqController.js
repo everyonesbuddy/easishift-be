@@ -280,13 +280,31 @@ exports.listFacilities = async (req, res, next) => {
       e.humanClicks += signals.get(c.email)?.humanClicks || 0;
       per.set(k, e);
     }
+    // Each group's facilities: how many on our list, how many are customers, how many to rename.
+    const groupNames = rows.filter((r) => r.accountType === "group").map((r) => r.group || r.name);
+    const members = new Map();
+    if (groupNames.length) {
+      const inGroups = await HqFacility.find({ group: { $in: groupNames }, accountType: { $nin: ["group", "company"] } }).select("group tenantId placeholder").lean();
+      for (const m of inGroups) {
+        const e = members.get(m.group) || { facilities: 0, customers: 0, placeholders: 0 };
+        e.facilities += 1;
+        if (m.tenantId) e.customers += 1;
+        if (m.placeholder) e.placeholders += 1;
+        members.set(m.group, e);
+      }
+    }
     res.json({
       total,
       page,
       limit,
       stages: stages.filter(Boolean).sort(),
       states: states.filter(Boolean).sort(),
-      facilities: rows.map((r) => ({ ...r, ...(per.get(String(r._id)) || { contacts: 0, leaders: 0, humanClicks: 0 }), customer: Boolean(r.tenantId) })),
+      facilities: rows.map((r) => ({
+        ...r,
+        ...(per.get(String(r._id)) || { contacts: 0, leaders: 0, humanClicks: 0 }),
+        customer: Boolean(r.tenantId),
+        ...(r.accountType === "group" ? { members: members.get(r.group || r.name) || { facilities: 0, customers: 0, placeholders: 0 } } : {}),
+      })),
     });
   } catch (err) {
     next(err);
@@ -359,6 +377,8 @@ exports.createFacility = async (req, res, next) => {
     if (!String(body.name || "").trim()) return res.status(400).json({ message: "name is required" });
     body.domain = domainOf(body.website);
     if (body.accountType === "group" && !String(body.group || "").trim()) body.group = String(body.name).trim();
+    // Every facility sits in a group: one added on its own is a group of one, named like it.
+    if ((body.accountType || "building") === "building" && !String(body.group || "").trim()) body.group = String(body.name).trim();
     const facility = await HqFacility.create({ ...body, source: "manual" });
     await ensureGroupRecord(facility);
     res.status(201).json({ facility });
@@ -378,6 +398,23 @@ async function ensureGroupRecord(f) {
   const exists = await HqFacility.exists({ accountType: "group", group: new RegExp(`^${escapeRe(name)}$`, "i") });
   if (!exists) await HqFacility.create({ name, group: name, accountType: "group", state: f.state || "", source: "manual" });
 }
+
+/** POST /hq/groups { name, facilities, city, state, website }: a group, with its count of facilities as placeholders to rename. */
+exports.createGroup = async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || "").trim().slice(0, 200);
+    if (!name) return res.status(400).json({ message: "Give the group a name." });
+    if (await HqFacility.exists({ accountType: "group", group: new RegExp(`^${escapeRe(name)}$`, "i") })) return res.status(409).json({ message: "There's already a group with that name." });
+    const { newGroup } = require("../utils/hq/groups");
+    const clip = (v, n = 120) => String(v || "").trim().slice(0, n);
+    const plan = newGroup({ name, facilities: req.body?.facilities, city: clip(req.body?.city), state: clip(req.body?.state, 40), website: clip(req.body?.website, 300) });
+    const group = await HqFacility.create(plan.group);
+    if (plan.placeholders.length) await HqFacility.insertMany(plan.placeholders);
+    res.status(201).json({ group, placeholders: plan.placeholders.length });
+  } catch (err) {
+    next(err);
+  }
+};
 
 /** GET /hq/groups: every group of facilities, for picking one. */
 exports.listGroups = async (req, res, next) => {

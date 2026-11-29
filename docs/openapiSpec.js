@@ -196,6 +196,7 @@ const ROUTES = [
   ["get", "/hq/facilities", "HQ", "Facilities we market to, with contacts and real email clicks", { query: ["q", "tier", "stage", "state", "group", "customers", "kind", "sort", "page", "limit"] }],
   ["post", "/hq/facilities", "HQ", "Add a facility (accountType building) or a company that serves many buildings (accountType company)", { body: { name: "Sunrise Care", city: "Dayton", state: "OH", group: "Sunrise Senior Living", tier: 2 } }],
   ["get", "/hq/groups", "HQ", "Every group of facilities (owner or operator), for picking one"],
+  ["post", "/hq/groups", "HQ", "Add a group with its number of facilities (they start as placeholders to rename)", { body: { name: "Cavalier Senior Living", facilities: 4, state: "GA" } }],
   ["post", "/hq/facilities/setup-groups", "HQ", "Set up groups of facilities: a group record above its buildings, and numbered placeholder buildings for the ones we only have a count for (adds only what's missing)"],
   ["post", "/hq/facilities/starter-companies", "HQ", "Add the contract dining and housekeeping firms from our research as companies (only the ones not there yet)"],
   ["get", "/hq/facilities/{id}", "HQ", "One facility: contacts (with email signals), people at the group, activity, its workspace if it signed up, sister buildings"],

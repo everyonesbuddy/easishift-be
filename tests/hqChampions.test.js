@@ -79,3 +79,32 @@ test("one calls list: executive directors where a department head is in, then de
   // A campaign that stopped taking new people still gets its follow-ups.
   assert.equal(plan.todosFor({ ...calls, startNew: false }, { facilities, contacts, acts, plays: [calls], now }).length, 0);
 });
+
+test("recaps: one email owed after each real conversation on a call, until it's sent", () => {
+  const calls = { _id: "fd", channel: "calls", audience: ["scheduler"] };
+  const recap = { _id: "rc", seedKey: "email-recaps", channel: "email", audience: ["scheduler", "director"], weeklyTarget: 5, countsFrom: "activities", startNew: false, followUps: [] };
+  const facilities = [{ _id: "f1", name: "Maple House", city: "Marietta", state: "GA" }];
+  const contacts = [
+    { _id: "don", name: "Ann Lee", role: "don", email: "ann@maple.org", facilityId: "f1" },
+    { _id: "ed", name: "Eve Stone", role: "executive_director", email: "", facilityId: "f1" },
+    { _id: "vm", name: "Val", role: "dietary", email: "val@maple.org", facilityId: "f1" },
+  ];
+  const weekStart = new Date("2026-11-30T05:00:00Z");
+  const weekEnd = new Date("2026-12-07T05:00:00Z");
+  const now = new Date("2026-12-01T18:00:00Z");
+  const acts = [
+    { _id: "a1", playId: "fd", kind: "call", contactId: "don", facilityId: "f1", outcome: "reached", at: new Date("2026-11-30T15:00:00Z") },
+    { _id: "a2", playId: "fd", kind: "call", contactId: "don", facilityId: "f1", outcome: "booked", at: new Date("2026-12-01T15:00:00Z") },
+    { _id: "a3", playId: "fd", kind: "call", contactId: "ed", facilityId: "f1", outcome: "reached", at: new Date("2026-12-01T16:00:00Z") },
+    { _id: "a4", playId: "fd", kind: "call", contactId: "vm", facilityId: "f1", outcome: "voicemail", at: new Date("2026-12-01T16:00:00Z") },
+    { _id: "a5", playId: "fd", kind: "call", facilityId: "f1", outcome: "reached", at: new Date("2026-12-01T16:00:00Z") },
+  ];
+  const list = plan.followUpTodos(recap, { acts, facilities, contacts, plays: [calls, recap], now, weekStart, weekEnd });
+  assert.deepEqual(list.map((t) => `${t.refId}:${t.stage}:${t.reason}`), ["don:department_head:Recap: Booked the setup Dec 1", "ed:executive:Recap: Talked Dec 1 (add their email)"], "the latest talk per person; a voicemail or a front-desk talk isn't a recap");
+  assert.equal(list[0].email, "ann@maple.org");
+  // Sent: gone.
+  const sent = [...acts, { _id: "s1", playId: "rc", kind: "email", contactId: "don", at: new Date("2026-12-01T17:00:00Z") }];
+  assert.deepEqual(plan.followUpTodos(recap, { acts: sent, facilities, contacts, plays: [calls, recap], now, weekStart, weekEnd }).map((t) => t.refId), ["ed"]);
+  // Never reaches anyone new.
+  assert.equal(plan.todosFor(recap, { acts, facilities, contacts, plays: [calls, recap], now }).length, 0);
+});

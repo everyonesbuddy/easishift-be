@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 27;
+const SEED_VERSION = 28;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -115,6 +115,7 @@ async function runSeed() {
   if (version < 25) await migrateV25();
   if (version < 26) await migrateV26();
   if (version < 27) await migrateV27();
+  if (version < 28) await migrateV28();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -139,6 +140,7 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookReferralsV22"));
   walk(require("../utils/hq/playbookNoPollsV23").OLD);
   walk(require("../utils/hq/playbookOneListV26").EXECUTIVE_SCRIPTS);
+  walk(require("../utils/hq/playbookRecapsV28").PLAY.scripts);
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
@@ -184,6 +186,19 @@ async function migrateV27() {
   } catch (err) {
     console.error("[hq] Cavalier cleanup failed:", err.message);
   }
+}
+
+/**
+ * Version 28: the recap email after a real conversation on a call, as its
+ * own campaign (added once, at the end). It lists recaps owed; it never
+ * reaches anyone new.
+ */
+async function migrateV28() {
+  const v28 = require("../utils/hq/playbookRecapsV28");
+  const plays = await HqPlaybookPlay.find({}).select("order seedKey").lean();
+  if ((plays || []).some((p) => p.seedKey === v28.PLAY.seedKey)) return;
+  const last = Math.max(-1, ...(plays || []).map((p) => (Number.isFinite(p.order) ? p.order : -1)));
+  await HqPlaybookPlay.updateOne({ seedKey: v28.PLAY.seedKey }, { $setOnInsert: { ...v28.PLAY, order: last + 1 } }, { upsert: true });
 }
 
 /**

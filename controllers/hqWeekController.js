@@ -209,7 +209,8 @@ async function view(doc, ctx) {
     .filter((p) => plan.listKind(p))
     .map((p) => {
       const have = doc.items.filter((t) => String(t.playId) === String(p._id));
-      const todos = have.map(todo).filter(Boolean);
+      // A campaign that stopped taking new people only shows the follow-ups it still owes.
+      const todos = have.map(todo).filter(Boolean).filter((t) => p.startNew !== false || t.fkey || t.done);
       // Content without a day this week gets one, spread over Monday to Friday.
       if (plan.listKind(p) === "content") {
         const free = todos.filter((t) => t.day === null || t.day === undefined);

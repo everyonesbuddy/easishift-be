@@ -60,7 +60,8 @@ async function groupTodosFor(ctx) {
     const tenantIds = ctx.facilities.filter((f) => f.tenantId).map((f) => f.tenantId);
     const ws = tenantIds.length ? await require("../utils/hq/productSignals").loadWorkspaces({ tenantIds }) : [];
     const paid = new Set(ws.filter((w) => w.paid).map((w) => String(w.tenantId)));
-    return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, now: ctx.now, weekEnd: new Date(ctx.week.end) });
+    const inside = plan.championBuildings(ctx.acts, ctx.plays);
+    return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, inside, now: ctx.now, weekEnd: new Date(ctx.week.end) });
   } catch {
     return [];
   }

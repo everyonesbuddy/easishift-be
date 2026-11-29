@@ -4,6 +4,7 @@
  */
 const mongoose = require("mongoose");
 const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+const HqContact = require("../models/hqContactModel");
 const HqContentItem = require("../models/hqContentItemModel");
 const HqActivity = require("../models/hqActivityModel");
 const HqLead = require("../models/hqLeadModel");
@@ -25,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 23;
+const SEED_VERSION = 24;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -110,6 +111,7 @@ async function runSeed() {
   if (version < 21) await migrateV21();
   if (version < 22) await migrateV22();
   if (version < 23) await migrateV23();
+  if (version < 24) await migrateV24();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -133,7 +135,66 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookReferralsV21").SCRIPTS);
   walk(require("../utils/hq/playbookReferralsV22"));
   walk(require("../utils/hq/playbookNoPollsV23").OLD);
+  walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
+  walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
+}
+
+/**
+ * Version 24: champions first. The front-desk call aims at the department
+ * head who builds the schedule (DON, staffing coordinator, dietary manager);
+ * the leadership call becomes the executive director call, leading with the
+ * department head's name, or asking to be passed to them when cold. A new
+ * play asks department heads for their peers at other buildings. The buyers
+ * and the overview say so. Only what you never edited changes.
+ */
+async function migrateV24() {
+  const v24 = require("../utils/hq/playbookChampionsV24");
+  const v13 = require("../utils/hq/playbookScriptsV13");
+  const v14 = require("../utils/hq/playbookScriptsV14");
+  const { keys, key } = seededScriptKeys();
+  const plays = await HqPlaybookPlay.find({ seedKey: { $in: Object.keys(v24.PLAY_TEXT) } }).select("seedKey title who goal when steps scripts").lean();
+  for (const p of plays) {
+    const t = v24.PLAY_TEXT[p.seedKey];
+    if (!t) continue;
+    const orig = seed.PLAYS.find((x) => x.seedKey === p.seedKey) || {};
+    const freshKeys = new Set(t.scripts.map(key));
+    const yours = (p.scripts || []).filter((x) => !keys.has(key(x)) && !freshKeys.has(key(x)));
+    const set = { scripts: [...t.scripts, ...yours] };
+    for (const f of ["title", "who", "goal", "when"]) if (t[f] && (!p[f] || t[f].from.includes(p[f]))) set[f] = t[f].to;
+    const oldSteps = [orig.steps, v13.STEPS[p.seedKey], p.seedKey === "calls-leadership" ? v14.STEPS : null].filter(Boolean).map((x) => JSON.stringify(x));
+    if (!(p.steps || []).length || oldSteps.includes(JSON.stringify(p.steps))) set.steps = t.steps;
+    await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
+  }
+
+  const all = await HqPlaybookPlay.find({}).select("order seedKey").lean();
+  if (!(all || []).some((p) => p.seedKey === v24.REFERRAL_KEY)) {
+    const last = Math.max(-1, ...(all || []).map((p) => (Number.isFinite(p.order) ? p.order : -1)));
+    await HqPlaybookPlay.updateOne({ seedKey: v24.REFERRAL_KEY }, { $setOnInsert: { ...v24.REFERRAL_PLAY, order: last + 1 } }, { upsert: true });
+  }
+
+  // Dietary managers, chefs and housekeeping heads filed as "Other" before there was a role for them.
+  const { roleFromTitle } = require("../utils/hq/roles");
+  const others = await HqContact.find({ role: "other", title: { $ne: "" } }).select("title").lean();
+  const heads = (others || []).filter((c) => roleFromTitle(c.title) === "dept_head").map((c) => c._id);
+  if (heads.length) await HqContact.updateMany({ _id: { $in: heads } }, { $set: { role: "dept_head" } });
+
+  const meta = await HqSync.findOne({ key: "playbook" }).lean();
+  const d = meta?.data;
+  if (!d) return;
+  const set = {};
+  if (typeof d.overview === "string" && !d.overview.includes("Champions first")) set["data.overview"] = `${v24.OVERVIEW_ADD}\n\n${d.overview}`.trim();
+  if (Array.isArray(d.buyers)) {
+    set["data.buyers"] = d.buyers.map((b) => {
+      const fresh = v24.BUYERS[b.key];
+      if (!fresh) return b;
+      const old = v24.OLD_BUYER[b.key] || {};
+      const out = { ...b };
+      for (const [f, v] of Object.entries(fresh)) if (!out[f] || (old[f] || []).includes(out[f])) out[f] = v;
+      return out;
+    });
+  }
+  if (Object.keys(set).length) await HqSync.updateOne({ key: "playbook" }, { $set: set });
 }
 
 /**

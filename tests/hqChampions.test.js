@@ -1,0 +1,46 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { roleFromTitle, CHAMPIONS } = require("../utils/hq/roles");
+const plan = require("../utils/hq/weekPlan");
+const v24 = require("../utils/hq/playbookChampionsV24");
+
+test("department heads get their own role", () => {
+  for (const t of ["Dietary Manager", "Director of Dining Services", "Food Service Director", "Executive Chef", "Housekeeping Supervisor", "Director of Environmental Services"]) assert.equal(roleFromTitle(t), "dept_head", t);
+  assert.equal(roleFromTitle("Director of Nursing"), "don");
+  assert.equal(roleFromTitle("Staffing Coordinator"), "scheduler");
+  assert.equal(roleFromTitle("Executive Director"), "executive_director");
+  assert.equal(roleFromTitle("Regional Director of Dining"), "regional");
+  assert.deepEqual(CHAMPIONS.sort(), ["dept_head", "don", "scheduler"]);
+});
+
+test("calls to department heads: named ones first, then the front desk of other buildings", () => {
+  const now = new Date("2026-11-30T15:00:00Z");
+  const play = { channel: "calls", audience: ["scheduler"] };
+  const facilities = [
+    { _id: "f1", name: "Oak Manor", frontDeskPhone: "555-0100", tier: 1 },
+    { _id: "f2", name: "Silver Pines", frontDeskPhone: "555-0200", tier: 1 },
+    { _id: "f3", name: "Maple House", frontDeskPhone: "555-0300", tier: 2 },
+  ];
+  const contacts = [
+    { _id: "c1", name: "Dana", title: "Dietary Manager", role: "dept_head", facilityId: "f2", phone: "555-0201" },
+    { _id: "c2", name: "Ann", title: "Director of Nursing", role: "don", facilityId: "f2", phone: "555-0202" },
+    { _id: "c3", name: "Ed", title: "Executive Director", role: "executive_director", facilityId: "f3", phone: "555-0301" },
+  ];
+  const list = plan.peopleFor(play, { facilities, contacts, now });
+  assert.deepEqual(list.map((t) => `${t.kind}:${t.refId}`), ["contact:c2", "facility:f1", "facility:f3"], "one department head per building, the ED isn't a champion, Silver Pines' front desk is skipped");
+  assert.equal(list[0].phone, "555-0202");
+
+  // The executive director call only reaches executive directors and administrators now.
+  const ed = plan.peopleFor({ channel: "calls", audience: ["director"] }, { facilities, contacts, now });
+  assert.deepEqual(ed.map((t) => t.refId), ["c3"]);
+});
+
+test("version 24 scripts: what This week looks for is there", () => {
+  const labels = v24.FRONT_DESK.map((s) => s.label);
+  assert.ok(labels.some((l) => /^\d+\. Department head: open/.test(l)));
+  assert.ok(labels.some((l) => /voicemail/i.test(l)));
+  assert.ok(v24.EXECUTIVE.some((s) => /department head sent you/i.test(s.label) && s.body.startsWith("[Use this when HQ shows")));
+  assert.ok(v24.EXECUTIVE.some((s) => /ask for the department head/i.test(s.label)));
+  assert.ok(v24.REFERRAL_PLAY.scripts.length >= 3);
+  for (const b of Object.values(v24.BUYERS)) assert.ok(b.name && b.who);
+});

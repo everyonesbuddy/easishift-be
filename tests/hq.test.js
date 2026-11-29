@@ -17,6 +17,15 @@ const ago = (d) => new Date(NOW - d * DAY);
 
 // There's no database in tests: unless a test stubs it, no workspace is tagged as a test or demo.
 require("../models/hqWorkspaceTagModel").find = () => ({ select: () => ({ lean: async () => [] }), lean: async () => [] });
+// …and, unless a test stubs it, no contact needs its role filled in (playbook v24).
+{
+  const HqContact = require("../models/hqContactModel");
+  const realFind = HqContact.find;
+  HqContact.find = function (q, ...rest) {
+    if (q && q.role === "other" && q.title) return { select: () => ({ lean: async () => [] }) };
+    return realFind.call(this, q, ...rest);
+  };
+}
 // There's no database in tests: unless a test stubs it, looking up content items finds none
 // (later playbook versions, like v23, read them while an older version's test runs).
 {
@@ -492,6 +501,7 @@ test("playbook v6: LinkedIn is content only (no connection play, no connections 
   HqSync.updateOne = async (q, u) => {
     if (q.key === "playbook") Object.assign(saved, u.$set);
     if (u.$set?.["data.channels"]) meta.channels = u.$set["data.channels"]; // later versions read what earlier ones saved
+    if (u.$set?.["data.buyers"]) meta.buyers = u.$set["data.buyers"];
     return {};
   };
   const deleted = [];
@@ -523,7 +533,9 @@ test("playbook v6: LinkedIn is content only (no connection play, no connections 
   assert.equal(saved["data.connect"], "The channels feed each other. Calls collect leaders' names for email. Emails, posts and videos send people to the calculators.");
   assert.ok(!saved["data.tierRules"][0].plays.includes("LinkedIn"));
   assert.equal(saved["data.week"][0].b, V6.thursday);
-  assert.ok(saved["data.buyers"][0].how.includes("LinkedIn posts, the leaders'"));
+  // v6 drops "and messages"; v24 then rewrites the untouched text to reach leaders through their department heads.
+  assert.ok(!/messages/.test(saved["data.buyers"][0].how));
+  assert.equal(saved["data.buyers"][0].how, require("../utils/hq/playbookChampionsV24").BUYERS.director.how);
   assert.equal(saved["data.channels"][0].why, V6.why);
   assert.equal(saved["data.channels"][1].why, "keep");
 });
@@ -598,8 +610,10 @@ test("week plan: leadership emails go to the leaders, content plays to the next 
   const plan = require("../utils/hq/weekPlan");
   const now = new Date("2026-11-03T15:00:00Z");
   const email = { _id: "e1", active: true, channel: "email", audience: ["director"], weeklyTarget: 2, countsFrom: "activities" };
+  // Since v24 the DON is a champion (department head), so leadership emails skip them.
   const contacts = [
-    { _id: "c1", name: "Pat", title: "DON", role: "don", email: "pat@x.org", facilityId: "f1" },
+    { _id: "c1", name: "Pat", title: "Administrator", role: "administrator", email: "pat@x.org", facilityId: "f1" },
+    { _id: "c0", name: "Dee", title: "DON", role: "don", email: "dee@x.org", facilityId: "f1" },
     { _id: "c2", name: "Sam", role: "scheduler", email: "sam@x.org" },
     { _id: "c3", name: "Lee", role: "administrator", email: "", facilityId: "f1" },
     { _id: "c4", name: "Ana", role: "executive_director", email: "ana@y.org" },
@@ -825,10 +839,10 @@ test("week plan: a short list says why, and content is spread over the weekdays"
   assert.equal(why.page, "facilities");
 
   const emails = { _id: "e", active: true, channel: "email", audience: ["director"], weeklyTarget: 35, countsFrom: "activities" };
-  const w2 = plan.whyShort(emails, { contacts: [{ _id: "x", role: "don" }, { _id: "y", role: "don", email: "y@z.org" }, { _id: "s", role: "scheduler" }], now });
+  const w2 = plan.whyShort(emails, { contacts: [{ _id: "x", role: "administrator" }, { _id: "y", role: "executive_director", email: "y@z.org" }, { _id: "s", role: "scheduler" }, { _id: "d", role: "don" }], now });
   assert.equal(w2.total, 2, "only the leaders the play is for");
   assert.deepEqual(w2.reasons, [[1, "have no email"]]);
-  assert.match(w2.fix, /DONs, EDs and administrators/);
+  assert.match(w2.fix, /executive directors and administrators/);
 
   assert.deepEqual([0, 1, 2].map((i) => plan.contentDay(i, 3)), [0, 2, 4]);
   assert.equal(plan.contentDay(0, 1), 1);
@@ -1425,13 +1439,13 @@ test("playbook v20: a Referral partners play is added once, at the end", async (
     }
     return inserts;
   };
-  const added = await run([{ _id: "a", seedKey: "calls-front-desk", order: 3 }, { _id: "b", seedKey: null, order: 7 }]);
+  const added = (await run([{ _id: "a", seedKey: "calls-front-desk", order: 3 }, { _id: "b", seedKey: null, order: 7 }])).filter((x) => x.f.seedKey === "referral-partners");
   assert.equal(added.length, 1);
   assert.equal(added[0].f.seedKey, "referral-partners");
   assert.equal(added[0].doc.order, 8, "after the last play");
   assert.equal(added[0].doc.scripts.length, v20.SCRIPTS.length);
   assert.match(added[0].doc.scripts.map((s) => s.body).join(" "), /\$250/);
-  assert.equal((await run([{ _id: "r", seedKey: "referral-partners", order: 2 }])).length, 0, "not added twice");
+  assert.equal((await run([{ _id: "r", seedKey: "referral-partners", order: 2 }])).filter((x) => x.f.seedKey === "referral-partners").length, 0, "not added twice");
 });
 
 test("playbook v21: referral partners for anyone, one generic first email; your scripts stay", async () => {
@@ -1567,4 +1581,57 @@ test("workspace tags: tagged workspaces drop out of HQ's lists and counts; real 
     [HqWorkspaceTag.find, Tenant.find, User.find, User.aggregate, Schedule.aggregate, LaborSettings.find] = orig;
   }
   assert.ok(tags.KINDS.real && tags.KINDS.test && tags.KINDS.app_review && tags.KINDS.demo);
+});
+
+test("playbook v24: champions first; your scripts and edits stay", async () => {
+  const v24 = require("../utils/hq/playbookChampionsV24");
+  const v13 = require("../utils/hq/playbookScriptsV13");
+  const seed = require("../utils/hq/playbookSeed");
+  const HqSync = require("../models/hqSyncModel");
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
+  const mine = { label: "My own opener", body: "Hey, it's me." };
+  const plays = [
+    { _id: "fd", seedKey: "calls-front-desk", order: 0, title: "Front desk to scheduler, free setup", who: "The scheduler or staffing coordinator.", steps: seed.PLAYS[0].steps, scripts: [...v13.SCRIPTS["calls-front-desk"], mine] },
+    { _id: "ld", seedKey: "calls-leadership", order: 1, title: "My renamed call", who: "", steps: ["my step"], scripts: [] },
+  ];
+  const meta = {
+    overview: "WiserShifts sells two ways at once.",
+    buyers: [
+      { key: "scheduler", name: "Schedulers", who: "My own words about schedulers.", promise: "keep" },
+      { key: "director", name: "DONs, EDs and administrators", how: "Cold email from your own inbox, the follow-up call, LinkedIn posts, the leaders' Klaviyo email." },
+      { key: "operator", name: "Regional operators and owners" },
+    ],
+  };
+  const sets = [];
+  const inserts = [];
+  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
+  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 23 } } : { data: meta });
+  HqSync.updateOne = async (f, u) => f.key === "playbook" && u.$set && sets.push(u.$set);
+  HqPlaybookPlay.find = (f) => q(f?.seedKey?.$in ? plays.filter((p) => f.seedKey.$in.includes(p.seedKey)) : plays);
+  HqPlaybookPlay.updateOne = async (f, u) => (u.$setOnInsert ? inserts.push(u.$setOnInsert) : sets.push({ id: f._id, ...u.$set }));
+  try {
+    await require("../controllers/hqPlaybookController").ensureSeeded();
+  } finally {
+    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
+  }
+  const fd = sets.find((s) => s.id === "fd");
+  assert.equal(fd.title, "Front desk to department head, free setup");
+  assert.deepEqual(fd.scripts.map((s) => s.label), [...v24.FRONT_DESK.map((s) => s.label), "My own opener"], "ours replaced, yours kept after");
+  assert.deepEqual(fd.steps, v24.FRONT_DESK_STEPS);
+  const ld = sets.find((s) => s.id === "ld");
+  assert.equal(ld.title, undefined, "your title stays");
+  assert.equal(ld.steps, undefined, "your steps stay");
+  assert.equal(ld.who, v24.PLAY_TEXT["calls-leadership"].who.to);
+  assert.equal(ld.scripts.length, v24.EXECUTIVE.length);
+  assert.equal(inserts.filter((p) => p.seedKey === v24.REFERRAL_KEY).length, 1);
+  const m = sets.find((s) => s["data.buyers"]);
+  const [sch, dir, op] = m["data.buyers"];
+  assert.equal(sch.name, v24.BUYERS.scheduler.name);
+  assert.equal(sch.who, "My own words about schedulers.", "your words stay");
+  assert.equal(sch.promise, "keep");
+  assert.equal(dir.how, v24.BUYERS.director.how);
+  assert.deepEqual(op, meta.buyers[2]);
+  assert.match(m["data.overview"], /^Champions first/);
+  assert.match(m["data.overview"], /WiserShifts sells two ways at once\.$/);
 });

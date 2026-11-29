@@ -853,7 +853,7 @@ test("week plan: a short list says why, and content is spread over the weekdays"
   ];
   const why = plan.whyShort(calls, { facilities, lastTouch: new Map([["d", new Date("2026-11-02")]]), now });
   assert.equal(why.total, 4);
-  assert.deepEqual(why.reasons, [[1, "are customers, closed or companies"], [1, "were called in the last 14 days"]], "no number isn't a reason any more: those are listed to look up");
+  assert.deepEqual(why.reasons, [[1, "are customers, closed, groups or companies"], [1, "were called in the last 14 days"]], "no number isn't a reason any more: those are listed to look up");
   assert.equal(why.page, "facilities");
 
   const emails = { _id: "e", active: true, channel: "email", audience: ["director"], weeklyTarget: 35, countsFrom: "activities" };

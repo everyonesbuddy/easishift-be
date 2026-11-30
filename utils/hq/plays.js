@@ -23,7 +23,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const audiencesFor = (role) =>
   CHAMPIONS.includes(role) ? ["scheduler"] : ["regional", "owner"].includes(role) ? ["operator"] : LEADERSHIP.includes(role) ? ["director"] : ["scheduler", "director"];
 
-const ROLE_ORDER = ["don", "executive_director", "administrator", "regional", "owner"];
+const ROLE_ORDER = ["don", "executive_director", "assistant_ed", "administrator", "regional", "owner"];
 const pickLeader = (contacts = []) =>
   [...contacts]
     .filter((c) => LEADERSHIP.includes(c.role))

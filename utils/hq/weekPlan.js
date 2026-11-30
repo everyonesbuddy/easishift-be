@@ -14,7 +14,7 @@ const REST_DAYS = { call: 14, email: 30, linkedin: 30 };
 // The roles each buyer covers. Department heads (the DON, staffing
 // coordinator, dietary manager) are the champions; the executive director
 // or administrator signs off.
-const ROLES = { scheduler: require("./roles").CHAMPIONS, director: ["executive_director", "administrator"], operator: ["regional", "owner"] };
+const ROLES = { scheduler: require("./roles").CHAMPIONS, director: ["executive_director", "assistant_ed", "administrator"], operator: ["regional", "owner"] };
 // Accounts that aren't a building with a front desk: a group of facilities, a company serving many.
 const NOT_A_BUILDING = new Set(["company", "group"]);
 // Facilities that shouldn't be cold-called any more.

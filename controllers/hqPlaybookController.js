@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 30;
+const SEED_VERSION = 31;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -118,6 +118,7 @@ async function runSeed() {
   if (version < 28) await migrateV28();
   if (version < 29) await migrateV29();
   if (version < 30) await migrateV30();
+  if (version < 31) await migrateV31();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -190,6 +191,18 @@ async function migrateV27() {
     console.error("[hq] Cavalier cleanup failed:", err.message);
   }
 }
+
+/**
+ * Version 31: the calls campaign is named for the three steps it carries.
+ * Only if it still has a name we gave it.
+ */
+async function migrateV31() {
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const names = [...v26.FROM.title, v26.TITLE];
+  const plays = await HqPlaybookPlay.find({}).select("seedKey title").lean();
+  for (const p of plays || []) if (p.seedKey === "calls-front-desk" && names.includes(p.title)) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: CALLS_TITLE } });
+}
+const CALLS_TITLE = "Calls: front desk → department head → executive director";
 
 /**
  * Version 30: the group scripts (step 4) go on the calls campaign, after

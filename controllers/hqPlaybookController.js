@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 29;
+const SEED_VERSION = 31;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -117,6 +117,8 @@ async function runSeed() {
   if (version < 27) await migrateV27();
   if (version < 28) await migrateV28();
   if (version < 29) await migrateV29();
+  if (version < 30) await migrateV30();
+  if (version < 31) await migrateV31();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -142,6 +144,7 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookNoPollsV23").OLD);
   walk(require("../utils/hq/playbookOneListV26").EXECUTIVE_SCRIPTS);
   walk(require("../utils/hq/playbookRecapsV28").PLAY.scripts);
+  walk(require("../utils/hq/playbookGroupScriptsV30").GROUP_SCRIPTS);
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
   return { keys, key };
@@ -186,6 +189,39 @@ async function migrateV27() {
     console.log("[hq] Cavalier cleanup:", plan.log.join(" | "));
   } catch (err) {
     console.error("[hq] Cavalier cleanup failed:", err.message);
+  }
+}
+
+/**
+ * Version 31: the calls campaign is named for the three steps it carries,
+ * and the recap campaign for what it sends. Only names we gave them change.
+ */
+async function migrateV31() {
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const names = [...v26.FROM.title, v26.TITLE];
+  const plays = await HqPlaybookPlay.find({}).select("seedKey title").lean();
+  const recap = require("../utils/hq/playbookRecapsV28").PLAY.title;
+  for (const p of plays || []) {
+    if (p.seedKey === "calls-front-desk" && names.includes(p.title)) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: CALLS_TITLE } });
+    if (p.seedKey === "email-recaps" && p.title === recap) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: RECAP_TITLE } });
+  }
+}
+const CALLS_TITLE = "Calls: front desk → department head → executive director";
+const RECAP_TITLE = "Email: recap after each call → reminder before the setup";
+
+/**
+ * Version 30: the group scripts (step 4) go on the calls campaign, after
+ * what's there. Added once; yours stay.
+ */
+async function migrateV30() {
+  const { GROUP_SCRIPTS } = require("../utils/hq/playbookGroupScriptsV30");
+  const { key } = seededScriptKeys();
+  const plays = await HqPlaybookPlay.find({}).select("seedKey scripts").lean();
+  for (const p of plays || []) {
+    if (p.seedKey !== "calls-front-desk") continue;
+    const have = new Set((p.scripts || []).map(key));
+    const add = GROUP_SCRIPTS.filter((x) => !have.has(key(x)));
+    if (add.length) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { scripts: [...(p.scripts || []), ...add] } });
   }
 }
 

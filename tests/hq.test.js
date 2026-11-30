@@ -1707,14 +1707,14 @@ test("playbook v26: one calls list; the executive director campaign turns off; n
   HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 25 } } : null);
   HqSync.updateOne = async () => ({});
   HqPlaybookPlay.find = () => q(plays);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...u.$set, ...(sets.get(f._id) || {}) }); // v26's change wins (later versions run on what it saved, in a real database)
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {
     [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
   }
   const fd = sets.get("fd");
-  assert.equal(fd.title, "Calls (reach a department head)", "the v16 name is ours too, so it changes");
+  assert.equal(fd.title, "Calls (reach a department head)", "the v16 name is ours too, so it changes (v31 renames it again after)");
   assert.deepEqual(fd.steps, v26.STEPS);
   assert.equal(fd.scripts[0].label, "My opener", "yours stay first");
   assert.ok(fd.scripts.some((x) => /^Executive director · 1\. Their department head sent you/.test(x.label)));
@@ -1808,4 +1808,47 @@ test("Cavalier cleanup: one group, Silver Comet one facility in it, people at th
   assert.equal(p2.silverId, "sg");
   assert.deepEqual(p2.remove, []);
   assert.equal(p2.update.find((u) => u.id === "sg").set.accountType, "building");
+});
+
+test("playbook v30: the group scripts (step 4) join the calls campaign once", async () => {
+  const { GROUP_SCRIPTS } = require("../utils/hq/playbookGroupScriptsV30");
+  const HqSync = require("../models/hqSyncModel");
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
+  const mine = { label: "Mine", body: "Hi" };
+  const sets = new Map();
+  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
+  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 29 } } : null);
+  HqSync.updateOne = async () => ({});
+  HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", scripts: [mine, GROUP_SCRIPTS[0]] }]);
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
+  try {
+    await require("../controllers/hqPlaybookController").ensureSeeded();
+  } finally {
+    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
+  }
+  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label), ["Mine", ...GROUP_SCRIPTS.map((x) => x.label)], "added once, after yours");
+});
+
+test("playbook v31: the calls campaign is named for its three steps, unless you renamed it", async () => {
+  const HqSync = require("../models/hqSyncModel");
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
+  const run = async (title) => {
+    const sets = new Map();
+    const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
+    HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 30 } } : null);
+    HqSync.updateOne = async () => ({});
+    HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", title }, { _id: "rc", seedKey: "email-recaps", title: "Email: the recap after a call" }]);
+    HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
+    try {
+      await require("../controllers/hqPlaybookController").ensureSeeded();
+    } finally {
+      [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
+    }
+    assert.equal(sets.get("rc")?.title, "Email: recap after each call → reminder before the setup");
+    return sets.get("fd")?.title;
+  };
+  assert.equal(await run("Calls (reach a department head)"), "Calls: front desk → department head → executive director");
+  assert.equal(await run("My calls"), undefined);
 });

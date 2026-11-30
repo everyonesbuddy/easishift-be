@@ -132,6 +132,9 @@ function deadlineTodos(listings, { now = new Date(), tz } = {}) {
   return out.sort((a, b) => a.at - b.at);
 }
 
+// Where listings turn up, to pick from when adding one (any other name works too).
+const SOURCES = ["SAM.gov", "Euna Supplier Network", "Georgia Procurement Registry", "Sourcewell", "BidNet Direct", "DemandStar", "Periscope / BidSync", "A city or county website", "A state agency's website", "An email from the agency"];
+
 // ── Places we check by hand ────────────────────────────────────────────────
 
 const REGISTRATION = {
@@ -203,4 +206,4 @@ function portalTodos(portals, { now = new Date(), tz } = {}) {
   return out.sort((a, b) => a.at - b.at);
 }
 
-module.exports = { STATUSES, SEARCHES, RELEVANT, isRelevant, fromSam, samDate, window, CHECKLIST, deadlineTodos, REGISTRATION, TERMS, PORTAL_STARTERS, portalDueAt, portalTodos };
+module.exports = { SOURCES, STATUSES, SEARCHES, RELEVANT, isRelevant, fromSam, samDate, window, CHECKLIST, deadlineTodos, REGISTRATION, TERMS, PORTAL_STARTERS, portalDueAt, portalTodos };

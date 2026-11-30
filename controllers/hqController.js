@@ -285,7 +285,9 @@ exports.listFacilities = async (req, res, next) => {
     const members = new Map();
     if (groupNames.length) {
       const inGroups = await HqFacility.find({ group: { $in: groupNames }, accountType: { $nin: ["group", "company"] } }).select("group tenantId placeholder").lean();
+      const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
       for (const m of inGroups) {
+        if (m.tenantId && fake.has(String(m.tenantId))) continue;
         const e = members.get(m.group) || { facilities: 0, customers: 0, placeholders: 0 };
         e.facilities += 1;
         if (m.tenantId) e.customers += 1;
@@ -336,6 +338,9 @@ exports.getFacility = async (req, res, next) => {
     if (isGroup) {
       const { buildingStep } = require("../utils/hq/groups");
       const { championBuildings } = require("../utils/hq/weekPlan");
+      // Facilities on a workspace tagged test, demo or app review aren't real: leave them out.
+      const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
+      for (let i = sameGroup.length - 1; i >= 0; i -= 1) if (sameGroup[i].tenantId && fake.has(String(sameGroup[i].tenantId))) sameGroup.splice(i, 1);
       const buildings = sameGroup.filter((b) => b.accountType !== "group" && b.accountType !== "company");
       const [ws, acts, plays] = await Promise.all([
         loadWorkspaces({ tenantIds: buildings.filter((b) => b.tenantId).map((b) => b.tenantId) }),

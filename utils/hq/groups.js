@@ -91,15 +91,17 @@ const GROUP_ROLES = ["regional", "owner", "executive_director", "administrator"]
  * department head in (talked, booked or replied). A group opens when one
  * facility pays, or department heads are in at two or more.
  */
-function groupTodos({ facilities = [], contacts = [], paid = new Set(), inside = new Map(), now = new Date(), weekEnd = new Date(now.getTime() + 7 * DAY) } = {}) {
+function groupTodos({ facilities: all = [], contacts = [], paid = new Set(), inside = new Map(), fake = new Set(), now = new Date(), weekEnd = new Date(now.getTime() + 7 * DAY) } = {}) {
   const out = [];
+  // Facilities linked to a workspace tagged test, demo or app review aren't real: they never count.
+  const facilities = all.filter((f) => !(f.tenantId && fake.has(String(f.tenantId))));
   for (const g of facilities) {
     if (g.accountType !== "group" || DONE.test(g.stage || "")) continue;
     const key = norm(g.group || g.name);
     const buildings = facilities.filter((f) => f.accountType !== "group" && f.accountType !== "company" && norm(f.group) === key);
     const paying = buildings.filter((f) => f.tenantId && paid.has(String(f.tenantId)));
     // Department heads in at two or more of its facilities is proof too ("your DONs at A and B are using it").
-    const dhIn = buildings.filter((f) => !paying.includes(f) && (inside.has(String(f._id)) || f.tenantId));
+    const dhIn = buildings.filter((f) => !f.placeholder && !paying.includes(f) && (inside.has(String(f._id)) || f.tenantId));
     if (!paying.length && dhIn.length < 2) continue;
     const others = Math.max(buildings.length, Number(g.buildingsInGroup) || 0) - paying.length;
     if (others <= 0) continue;
@@ -115,6 +117,8 @@ function groupTodos({ facilities = [], contacts = [], paid = new Set(), inside =
       proof,
       proofKind: paying.length ? "paying" : "department_heads",
       proofNames: (paying.length ? paying : dhIn).map((f) => f.name),
+      inFacilities: [...paying.map((f) => ({ id: String(f._id), name: f.name, how: "Paying" })), ...dhIn.map((f) => ({ id: String(f._id), name: f.name, how: f.tenantId ? "Using it" : "Department head in" }))],
+      nextStep: g.nextStep || "",
       others,
       person: who ? [who.name, who.title].filter(Boolean).join(", ") : "",
       contactId: who ? String(who._id) : null,

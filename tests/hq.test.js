@@ -1924,3 +1924,12 @@ test("renaming a group moves its facilities and people to the new name", async (
   assert.deepEqual(moved, [["facility", "Newaldaya", "Newaldaya Lifescape"], ["contact", "Newaldaya", "Newaldaya Lifescape"]]);
   assert.equal(out.facility.name, "Newaldaya Lifescape");
 });
+
+test("assistant executive directors: their own role, worked like an executive director", () => {
+  const { roleFromTitle, LEADERSHIP } = require("../utils/hq/roles");
+  assert.equal(roleFromTitle("Assistant Executive Director"), "assistant_ed");
+  assert.equal(roleFromTitle("AED"), "assistant_ed");
+  assert.equal(roleFromTitle("Executive Director"), "executive_director");
+  assert.equal(roleFromTitle("Assistant Director of Nursing"), "don");
+  assert.ok(LEADERSHIP.includes("assistant_ed"));
+});

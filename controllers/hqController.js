@@ -531,7 +531,7 @@ exports.listContacts = async (req, res, next) => {
       const re = new RegExp(escapeRe(q), "i");
       filter.$and = [...(filter.$and || []), { $or: [{ name: re }, { email: re }, { title: re }, { group: re }, { facilityName: re }] }];
     }
-    if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "administrator", "regional", "owner"] } : role === "champions" ? { $in: CHAMPIONS } : role;
+    if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "assistant_ed", "administrator", "regional", "owner"] } : role === "champions" ? { $in: CHAMPIONS } : role;
     if (group) filter.group = group;
     // Level: people at a group of facilities (the group record, or a group name and no building), or at a building.
     const groupIds = await HqFacility.find({ accountType: "group" }).distinct("_id");

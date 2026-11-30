@@ -9,6 +9,7 @@ const RULES = [
   ["dietary", /\b(dietary|dietitian|food service|foodservice|dining|culinary|chef|cook|kitchen|nutrition)\b/i],
   ["housekeeping", /\b(housekeeping|environmental services|evs|laundry)\b/i],
   ["dept_head", /\b(activities director|activity director|director of activities|life enrichment|maintenance director|director of maintenance|department head)\b/i],
+  ["assistant_ed", /\b(assistant executive director|associate executive director|a\.?e\.?d\.?|assistant e\.?d\.?)\b/i],
   ["executive_director", /\b(executive director|e\.?d\.?|community director|general manager|residence director)\b/i],
   ["administrator", /\b(administrator|nha|facility director|campus director|operations manager)\b/i],
   ["scheduler", /\b(schedul\w*|staffing coordinator|staffing manager|staffing)\b/i],
@@ -16,6 +17,7 @@ const RULES = [
 
 const LABELS = {
   executive_director: "Executive Director",
+  assistant_ed: "Assistant Executive Director",
   administrator: "Administrator",
   don: "Director of Nursing (department head)",
   regional: "Regional / C-suite",
@@ -35,7 +37,7 @@ const roleFromTitle = (title = "") => {
 };
 
 /** Roles that read the Monday labor email and sign the check. */
-const LEADERSHIP = ["executive_director", "administrator", "don", "regional", "owner"];
+const LEADERSHIP = ["executive_director", "assistant_ed", "administrator", "don", "regional", "owner"];
 
 /**
  * Department heads who build the schedule and use WiserShifts: our

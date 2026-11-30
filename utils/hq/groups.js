@@ -82,7 +82,7 @@ const DONE = /won|signed all|not interested|do not|closed|lost|dead/i;
 // Who to talk to at the group, best first.
 const GROUP_ROLES = ["regional", "owner", "executive_director", "administrator"];
 // Who to ask for at one of its facilities: the department heads first (they're who say yes).
-const BUILDING_ROLES = ["don", "scheduler", "dietary", "housekeeping", "dept_head", "administrator", "executive_director", "other"];
+const BUILDING_ROLES = ["don", "scheduler", "dietary", "housekeeping", "dept_head", "administrator", "executive_director", "assistant_ed", "other"];
 const firstName = (c) => String(c?.name || "").trim().split(/\s+/)[0] || "";
 
 /**

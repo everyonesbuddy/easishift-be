@@ -1765,17 +1765,46 @@ test("groups: a paying building opens the group conversation, with who to talk t
   const todos = groupTodos({ facilities, contacts, paid: new Set(["t1"]), now });
   assert.equal(todos.length, 1, "a group with no paying building isn't worked yet");
   assert.equal(todos[0].title, "Talk to Ellen Fry");
-  assert.equal(todos[0].detail, "Silver Comet uses WiserShifts. 3 other buildings in Cavalier Senior Living.");
+  assert.equal(todos[0].detail, "Silver Comet uses WiserShifts. 3 other facilities in Cavalier Senior Living.");
   assert.equal(groupTodos({ facilities, contacts, paid: new Set(), now }).length, 0, "trial only: not yet");
   // Department heads in at two facilities opens it too.
   const two = [...facilities, { _id: "s3", name: "Oak Hall", group: "Cavalier Senior Living" }];
   const t2 = groupTodos({ facilities: two, contacts, paid: new Set(), inside: new Map([["s", {}], ["s3", {}]]), now });
   assert.equal(t2.length, 1);
-  assert.match(t2[0].detail, /^Department heads are in at Silver Comet, Oak Hall\. 4 other buildings/);
-  assert.equal(groupTodos({ facilities: facilities.map((f) => (f._id === "g" ? { ...f, nextDate: new Date("2026-12-20") } : f)), contacts, paid: new Set(["t1"]), now }).length, 0, "a next step later on waits");
+  assert.match(t2[0].detail, /^Department heads are in at Silver Comet, Oak Hall\. 2 other facilities/);
+  const later = groupTodos({ facilities: facilities.map((f) => (f._id === "g" ? { ...f, nextDate: new Date("2026-12-20") } : f)), contacts, paid: new Set(["t1"]), now });
+  assert.equal(later[0].kind, "later", "a talk planned later still shows the group, marked later");
   assert.equal(buildingStep(facilities[1], { paid: new Set(["t1"]) }).label, "Paying");
   assert.equal(buildingStep(facilities[2], {}).key, "placeholder");
   assert.equal(buildingStep({ _id: "x" }, { inside: new Map([["x", {}]]) }).key, "department_head");
+});
+
+test("grow inside a group: facilities to find, facilities to call, tests left out", () => {
+  const { groupTodos, expandingIds } = require("../utils/hq/groups");
+  const now = new Date("2026-11-30T15:00:00Z");
+  const facilities = [
+    { _id: "g", name: "Cavalier Senior Living", group: "Cavalier Senior Living", accountType: "group", buildingsInGroup: 4 },
+    { _id: "s", name: "Silver Comet", group: "Cavalier Senior Living", tenantId: "t1" },
+    { _id: "o", name: "Oak Hall", group: "Cavalier Senior Living", frontDeskPhone: "404-555-0101" },
+    { _id: "p", name: "Cavalier Senior Living · Facility 3", group: "Cavalier Senior Living", placeholder: true },
+    { _id: "x", name: "Demo Building", group: "Cavalier Senior Living", test: true },
+  ];
+  const contacts = [
+    { _id: "d", name: "Dana Reed", title: "DON", role: "don", phone: "404-555-0199", facilityId: "o" },
+    { _id: "a", name: "Al Admin", role: "administrator", facilityId: "o" },
+  ];
+  const [g] = groupTodos({ facilities, contacts, paid: new Set(["t1"]), now });
+  assert.deepEqual(g.reach.map((r) => r.name), ["Oak Hall"], "the test facility and the placeholder aren't called");
+  assert.equal(g.reach[0].contact.name, "Dana Reed", "the department head first");
+  assert.equal(g.reach[0].phone, "404-555-0199");
+  assert.deepEqual(g.find.placeholders.map((f) => f.id), ["p"]);
+  assert.equal(g.find.countUnknown, false);
+  assert.equal(g.others, 3);
+  assert.deepEqual([...expandingIds([g], contacts)].sort(), ["a", "d", "o"], "Oak Hall and its people stay off the first-facility lists");
+  // No count yet and every named facility is in: the group still shows, to find out how many they have.
+  const [u] = groupTodos({ facilities: [{ ...facilities[0], buildingsInGroup: null }, facilities[1]], contacts: [], paid: new Set(["t1"]), now });
+  assert.equal(u.find.countUnknown, true);
+  assert.equal(u.reach.length, 0);
 });
 
 test("Cavalier cleanup: one group, Silver Comet one facility in it, people at the right level", () => {
@@ -1821,13 +1850,16 @@ test("playbook v30: the group scripts (step 4) join the calls campaign once", as
   HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 29 } } : null);
   HqSync.updateOne = async () => ({});
   HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", scripts: [mine, GROUP_SCRIPTS[0]] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {
     [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
   }
-  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label), ["Mine", ...GROUP_SCRIPTS.map((x) => x.label)], "added once, after yours");
+  const { SISTER_SCRIPTS } = require("../utils/hq/playbookSisterScriptsV32");
+  // v30 adds the group scripts once, after yours; v32 then adds the next-facility ones (the stub doesn't keep v30's write).
+  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label).filter((l) => !/^Next facility/.test(l)), ["Mine", GROUP_SCRIPTS[0].label], "v32 builds on what's there");
+  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label).filter((l) => /^Next facility/.test(l)), SISTER_SCRIPTS.map((x) => x.label), "next-facility scripts added once");
 });
 
 test("playbook v31: the calls campaign is named for its three steps, unless you renamed it", async () => {
@@ -1840,7 +1872,7 @@ test("playbook v31: the calls campaign is named for its three steps, unless you 
     HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 30 } } : null);
     HqSync.updateOne = async () => ({});
     HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", title }, { _id: "rc", seedKey: "email-recaps", title: "Email: the recap after a call" }]);
-    HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
+    HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
     try {
       await require("../controllers/hqPlaybookController").ensureSeeded();
     } finally {

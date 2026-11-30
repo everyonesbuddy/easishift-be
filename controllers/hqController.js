@@ -39,10 +39,31 @@ const errText = (err) =>
 const FACILITY_FIELDS = [
   "name", "accountType", "placeholder", "city", "state", "timeZone", "facilityType", "group", "buildingsInGroup", "website", "frontDeskPhone",
   "tier", "score", "whyTier", "stage", "attempts", "lastCallDate", "nextStep", "nextDate", "scheduler",
-  "currentTool", "biggestPain", "notes",
+  "currentTool", "biggestPain", "notes", "test",
 ];
-const CONTACT_FIELDS = ["name", "title", "role", "email", "phone", "linkedin", "group", "facilityId", "facilityName", "priority", "rep", "emailReply", "dealClosed", "notes"];
+const CONTACT_FIELDS = ["name", "title", "role", "email", "phone", "linkedin", "group", "facilityId", "facilityName", "priority", "rep", "emailReply", "dealClosed", "notes", "test"];
 const pick = (body, fields) => Object.fromEntries(fields.filter((f) => body?.[f] !== undefined).map((f) => [f, body[f]]));
+
+// Tests are hidden unless you ask for them (?tests=1 lists only the tests).
+const testFilter = (query) => (query.tests === "1" ? true : { $ne: true });
+const TEST_NOTE = "Marked test on its HQ facility";
+
+/**
+ * A record marked as a test leaves this week's list (what's not done yet).
+ * A facility with a workspace tags the workspace as a test too, so it's off
+ * customer counts; unmarking removes only a tag this made.
+ */
+async function afterTestChange({ test, ids = [], tenantId = null, who = "" }) {
+  if (test) {
+    const HqWeekPlan = require("../models/hqWeekPlanModel");
+    const { lastWeeks } = require("../utils/hq/weeks");
+    const key = lastWeeks(1, new Date())[0].key;
+    await HqWeekPlan.updateOne({ weekKey: key }, { $pull: { items: { refId: { $in: ids }, done: { $ne: true } } } });
+  }
+  if (!tenantId) return;
+  if (test) await HqWorkspaceTag.updateOne({ tenantId }, { $setOnInsert: { kind: "test", note: TEST_NOTE, by: who } }, { upsert: true });
+  else await HqWorkspaceTag.deleteOne({ tenantId, note: TEST_NOTE });
+}
 
 /** email -> signal */
 async function signalsFor(emails) {
@@ -247,7 +268,7 @@ exports.listFacilities = async (req, res, next) => {
     const { q, tier, stage, state, group, customers, kind, sort = "tier" } = req.query;
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
     const page = Math.max(1, Number(req.query.page) || 1);
-    const filter = {};
+    const filter = { test: testFilter(req.query) };
     if (q) {
       const re = new RegExp(escapeRe(q), "i");
       filter.$or = [{ name: re }, { group: re }, { city: re }, { ref: re }, { "scheduler.name": re }];
@@ -284,7 +305,7 @@ exports.listFacilities = async (req, res, next) => {
     const groupNames = rows.filter((r) => r.accountType === "group").map((r) => r.group || r.name);
     const members = new Map();
     if (groupNames.length) {
-      const inGroups = await HqFacility.find({ group: { $in: groupNames }, accountType: { $nin: ["group", "company"] } }).select("group tenantId placeholder").lean();
+      const inGroups = await HqFacility.find({ group: { $in: groupNames }, accountType: { $nin: ["group", "company"] }, test: { $ne: true } }).select("group tenantId placeholder").lean();
       const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
       for (const m of inGroups) {
         if (m.tenantId && fake.has(String(m.tenantId))) continue;
@@ -323,7 +344,7 @@ exports.getFacility = async (req, res, next) => {
       HqActivity.find({ facilityId: facility._id }).sort({ at: -1 }).limit(100).lean(),
       facility.tenantId ? loadWorkspaces({ tenantIds: [facility.tenantId] }).then((w) => w[0] || null) : null,
       facility.group
-        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id } }).select("name city state tenantId tier stage accountType placeholder lastCallDate").sort({ accountType: -1, name: 1 }).limit(60).lean()
+        ? HqFacility.find({ group: facility.group, _id: { $ne: facility._id }, test: { $ne: true } }).select("name city state tenantId tier stage accountType placeholder lastCallDate").sort({ accountType: -1, name: 1 }).limit(60).lean()
         : [],
     ]);
     // The group record above this building (or this record, when it is the group).
@@ -331,7 +352,7 @@ exports.getFacility = async (req, res, next) => {
     const groupRecord = !isGroup && facility.group ? await HqFacility.findOne({ accountType: "group", group: facility.group }).select("name group").lean() : null;
     // Group-level people: at the group record, or with the group's name and no building.
     const groupContacts = facility.group && !isGroup
-      ? await HqContact.find({ $or: [...(groupRecord ? [{ facilityId: groupRecord._id }] : []), { group: facility.group, facilityId: null }] }).select("name title role email phone linkedin facilityName facilityId").limit(50).lean()
+      ? await HqContact.find({ $or: [...(groupRecord ? [{ facilityId: groupRecord._id }] : []), { group: facility.group, facilityId: null }] }).select("name title role email phone linkedin facilityName facilityId test").limit(50).lean()
       : [];
     // A group's buildings: where each one is, and which pay.
     let groupSummary = null;
@@ -479,6 +500,10 @@ exports.updateFacility = async (req, res, next) => {
     const facility = await HqFacility.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }).lean();
     if (!facility) return res.status(404).json({ message: "Not found" });
     await ensureGroupRecord(facility);
+    if (body.test !== undefined) {
+      const people = await HqContact.find({ facilityId: facility._id }).distinct("_id");
+      await afterTestChange({ test: Boolean(body.test), ids: [facility._id, ...(people || [])], tenantId: facility.tenantId, who: by(req) });
+    }
     res.json({ facility });
   } catch (err) {
     next(err);
@@ -491,10 +516,12 @@ exports.listContacts = async (req, res, next) => {
     const { q, role, group, engaged } = req.query;
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
     const page = Math.max(1, Number(req.query.page) || 1);
-    const filter = {};
+    // People marked test, or at a facility marked test, are hidden unless you ask for the tests.
+    const testFacilities = await HqFacility.find({ test: true }).distinct("_id");
+    const filter = req.query.tests === "1" ? { $or: [{ test: true }, { facilityId: { $in: testFacilities || [] } }] } : { test: { $ne: true }, ...(testFacilities?.length ? { facilityId: { $nin: testFacilities } } : {}) };
     if (q) {
       const re = new RegExp(escapeRe(q), "i");
-      filter.$or = [{ name: re }, { email: re }, { title: re }, { group: re }, { facilityName: re }];
+      filter.$and = [...(filter.$and || []), { $or: [{ name: re }, { email: re }, { title: re }, { group: re }, { facilityName: re }] }];
     }
     if (role) filter.role = role === "leadership" ? { $in: ["executive_director", "administrator", "regional", "owner"] } : role === "champions" ? { $in: CHAMPIONS } : role;
     if (group) filter.group = group;
@@ -541,6 +568,7 @@ exports.updateContact = async (req, res, next) => {
     if (body.facilityId !== undefined && body.facilityId && !isId(body.facilityId)) body.facilityId = null;
     const contact = await HqContact.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }).lean();
     if (!contact) return res.status(404).json({ message: "Not found" });
+    if (body.test !== undefined) await afterTestChange({ test: Boolean(body.test), ids: [contact._id] });
     res.json({ contact });
   } catch (err) {
     next(err);

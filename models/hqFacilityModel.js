@@ -17,6 +17,8 @@ const hqFacilitySchema = new mongoose.Schema(
     accountType: { type: String, enum: ["building", "company", "group"], default: "building" },
     // A building made from a group's count before we knew its name ("… · Facility 2"): rename it.
     placeholder: { type: Boolean, default: false },
+    // A test record (ours, not a real facility): off every list, count and plan. Shown only under Tests.
+    test: { type: Boolean, default: false },
     city: { type: String, trim: true, default: "" },
     state: { type: String, trim: true, default: "" },
     timeZone: { type: String, trim: true, default: "" },

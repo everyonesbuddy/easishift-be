@@ -28,15 +28,19 @@ async function context(now) {
   const { lastTouchMap, blogPosts } = require("./hqController");
   await ensureSeeded();
   const week = lastWeeks(1, now)[0];
-  const [plays, items, facilities, contacts, lastTouch, groups, people] = await Promise.all([
+  const [plays, items, allFacilities, allContacts, lastTouch, groups, people] = await Promise.all([
     HqPlaybookPlay.find({ active: true }).sort({ order: 1, createdAt: 1 }).lean(),
     HqContentItem.find({}).select("title status playId publishedAt dueDate channel format audience url notes owner").lean(),
-    HqFacility.find({}).select("name accountType placeholder group buildingsInGroup website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId").lean(),
-    HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group").lean(), // people who left are off every list
+    HqFacility.find({}).select("name accountType placeholder group buildingsInGroup website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId test").lean(),
+    HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group test").lean(), // people who left are off every list
     lastTouchMap(),
     HqFbGroup.find({}).lean(),
     HqFbPerson.find({}).lean(),
   ]);
+  // Test records (marked on the facility or the person) are off every list.
+  const testFacilities = new Set((allFacilities || []).filter((f) => f.test).map((f) => String(f._id)));
+  const facilities = (allFacilities || []).filter((f) => !f.test);
+  const contacts = (allContacts || []).filter((c) => !c.test && !(c.facilityId && testFacilities.has(String(c.facilityId))));
   // A play due every N weeks counts its last N weeks (1 every 2 weeks: a post last week covers this week too).
   const posts = plays.some(blog.isBlogPlay) ? await blogPosts().catch(() => []) : [];
   const spanOf = (p) => (p.weeklyTarget > 0 && p.weeklyTarget < 1 ? Math.min(4, Math.round(1 / p.weeklyTarget)) : 1);
@@ -51,7 +55,11 @@ async function context(now) {
   const acts = await HqActivity.find({ at: { $gte: new Date(now - 180 * 86400000) }, $or: [{ playId: { $in: peoplePlays } }, { outcome: { $in: [...plan.STOP] } }] })
     .select("playId facilityId contactId at kind step outcome nextDate notes")
     .lean();
-  return { week, plays, items, facilities, contacts, lastTouch, groups, people, counts, now, acts, stopped: plan.stoppedIds(acts, now), posts, spanOf, recent };
+  const ctx = { week, plays, items, facilities, contacts, lastTouch, groups, people, counts, now, acts, stopped: plan.stoppedIds(acts, now), posts, spanOf, recent };
+  // Groups we're already in: their other facilities are worked in "Grow inside a group", not the first-facility lists.
+  ctx.groupList = await groupTodosFor(ctx);
+  ctx.expanding = require("../utils/hq/groups").expandingIds(ctx.groupList, contacts);
+  return ctx;
 }
 
 /** Groups with a paying building: time to talk about the rest. Never fails the page. */
@@ -72,7 +80,8 @@ async function groupTodosFor(ctx) {
 function fill(doc, ctx, only = null) {
   const removed = new Set(doc.removed || []);
   // Someone on one play's list this week isn't put on another's; anyone who replied, booked or said no isn't put on any.
-  const taken = new Set([...doc.items.filter((t) => t.refId).map((t) => String(t.refId)), ...(ctx.stopped || [])]);
+  // Facilities being worked inside a group we're in (and their people) stay off these lists too.
+  const taken = new Set([...doc.items.filter((t) => t.refId).map((t) => String(t.refId)), ...(ctx.stopped || []), ...(ctx.expanding || [])]);
   let added = 0;
   for (const p of ctx.plays) {
     const kind = plan.listKind(p);
@@ -206,7 +215,7 @@ async function view(doc, ctx) {
   };
 
   const removed = new Set(doc.removed || []);
-  const taken = new Set(doc.items.filter((t) => t.refId).map((t) => String(t.refId)));
+  const taken = new Set([...doc.items.filter((t) => t.refId).map((t) => String(t.refId)), ...(ctx.expanding || [])]);
   const plays = ctx.plays
     .filter((p) => plan.listKind(p))
     .map((p) => {
@@ -281,7 +290,7 @@ exports.getWeek = async (req, res, next) => {
     const zone = require("../utils/hq/weeks").zone();
     const [gov, success] = await Promise.all([require("./hqGovController").deadlines(ctx.now, zone), require("./hqSuccessController").todos(ctx.now, zone)]);
     const companies = require("../utils/hq/companies").companyTodos(ctx.facilities, { now: ctx.now, weekEnd: new Date(ctx.week.end) });
-    const groups = await groupTodosFor(ctx);
+    const groups = ctx.groupList || [];
     res.json({ ...(await view(doc, ctx)), gov, success, companies, groups });
   } catch (err) {
     next(err);

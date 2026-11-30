@@ -382,8 +382,11 @@ test("GET /labor/trends: one point per week with PPD, overtime and call-outs", a
 const round2 = (x) => Math.round(x * 100) / 100;
 
 test("GET /labor/overtime/:id/options: her upcoming shifts, latest first, with people who stay under 40", async () => {
-  // A future week (Mon Nov 30 2026). Maria 12h Mon–Fri = 60h.
-  const W = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
+  // A week that's always ahead: the Monday at least a week from today. Maria 12h Mon–Fri = 60h.
+  const mon = new Date();
+  mon.setUTCHours(0, 0, 0, 0);
+  mon.setUTCDate(mon.getUTCDate() + 7 + ((8 - mon.getUTCDay()) % 7));
+  const W = [0, 1, 2, 3, 4].map((i) => new Date(mon.getTime() + i * 864e5).toISOString().slice(0, 10));
   const id = { maria: "6a04bfda5193b12fac010001", kim: "6a04bfda5193b12fac010002", ana: "6a04bfda5193b12fac010003", jo: "6a04bfda5193b12fac010004" };
   const people = [
     { _id: id.maria, name: "Maria Lopez", roles: ["cna"], status: "active" },
@@ -406,7 +409,7 @@ test("GET /labor/overtime/:id/options: her upcoming shifts, latest first, with p
   User.findOne = (f) => chain(people.find((p) => p._id === String(f._id)) || null);
   try {
     const ctrl = require("../controllers/laborController");
-    const { body, status } = await call(ctrl.getOvertimeOptions, { params: { staffId: id.maria }, query: { weekStart: "2026-11-30" } });
+    const { body, status } = await call(ctrl.getOvertimeOptions, { params: { staffId: id.maria }, query: { weekStart: W[0] } });
     assert.equal(status, 200);
     assert.equal(body.weekHours, 60);
     assert.equal(body.overtimeHours, 20);

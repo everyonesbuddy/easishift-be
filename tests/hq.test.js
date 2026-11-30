@@ -1852,3 +1852,18 @@ test("playbook v31: the calls campaign is named for its three steps, unless you 
   assert.equal(await run("Calls (reach a department head)"), "Calls: front desk → department head → executive director");
   assert.equal(await run("My calls"), undefined);
 });
+
+test("groups: a facility on a test workspace never counts, and placeholders aren't proof", () => {
+  const { groupTodos } = require("../utils/hq/groups");
+  const now = new Date("2026-11-30T15:00:00Z");
+  const facilities = [
+    { _id: "g", name: "Demo Group", group: "Demo Group", accountType: "group", buildingsInGroup: 3 },
+    { _id: "t", name: "My Test Facility", group: "Demo Group", tenantId: "test1" },
+    { _id: "p", name: "Demo Group · Facility 2", group: "Demo Group", placeholder: true },
+    { _id: "r", name: "Real One", group: "Demo Group" },
+  ];
+  assert.equal(groupTodos({ facilities, paid: new Set(["test1"]), fake: new Set(["test1"]), now }).length, 0, "a paying test workspace isn't proof");
+  assert.equal(groupTodos({ facilities, inside: new Map([["p", {}], ["r", {}]]), fake: new Set(["test1"]), now }).length, 0, "one real department head in plus a placeholder isn't two");
+  const real = groupTodos({ facilities, paid: new Set(["test1"]), now });
+  assert.deepEqual(real[0].inFacilities, [{ id: "t", name: "My Test Facility", how: "Paying" }]);
+});

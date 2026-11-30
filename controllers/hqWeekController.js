@@ -61,7 +61,8 @@ async function groupTodosFor(ctx) {
     const ws = tenantIds.length ? await require("../utils/hq/productSignals").loadWorkspaces({ tenantIds }) : [];
     const paid = new Set(ws.filter((w) => w.paid).map((w) => String(w.tenantId)));
     const inside = plan.championBuildings(ctx.acts, ctx.plays);
-    return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, inside, now: ctx.now, weekEnd: new Date(ctx.week.end) });
+    const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
+    return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, inside, fake, now: ctx.now, weekEnd: new Date(ctx.week.end) });
   } catch {
     return [];
   }

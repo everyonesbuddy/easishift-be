@@ -31,6 +31,7 @@ function clean(b = {}) {
   if (b.level !== undefined && LEVELS.includes(b.level)) out.level = b.level;
   if (b.status !== undefined && gov.STATUSES[b.status]) out.status = b.status;
   if (b.portalId !== undefined) out.portalId = isId(b.portalId) ? b.portalId : null;
+  if (b.foundOn !== undefined) out.foundOn = String(b.foundOn || "").trim().slice(0, 120);
   if (Array.isArray(b.checklist)) {
     out.checklist = b.checklist
       .map((c) => ({ text: String(c?.text || "").trim().slice(0, 300), done: Boolean(c?.done) }))
@@ -54,7 +55,8 @@ exports.list = async (req, res, next) => {
     const listings = rows.map(shape);
     const portals = portalRows.map(shapePortal);
     const names = new Map(portals.map((p) => [p._id, p.name]));
-    for (const l of listings) l.foundOn = l.portalId ? names.get(String(l.portalId)) || "" : l.source === "sam" ? "SAM.gov" : "";
+    for (const l of listings) l.foundOn = l.foundOn || (l.portalId ? names.get(String(l.portalId)) || "" : l.source === "sam" ? "SAM.gov" : "");
+    const used = [...new Set(listings.map((l) => l.foundOn).filter(Boolean))];
     res.json({
       listings,
       statuses: gov.STATUSES,
@@ -65,6 +67,7 @@ exports.list = async (req, res, next) => {
       portalTodos: gov.portalTodos(portalRows),
       registration: gov.REGISTRATION,
       terms: gov.TERMS,
+      sources: [...new Set([...gov.SOURCES, ...used])],
       startersMissing: gov.PORTAL_STARTERS.filter((s) => !portals.some((p) => p.name.toLowerCase() === s.name.toLowerCase())).length,
     });
   } catch (err) {
@@ -133,14 +136,15 @@ exports.refresh = async (req, res, next) => {
   }
 };
 
-/** Deadlines for This week, then the places due a check by hand; never fails the page. */
+/**
+ * Deadlines for This week; never fails the page. Listings found anywhere are
+ * added by hand with where they were found, so there are no reminders to
+ * check portals.
+ */
 exports.deadlines = async (now = new Date(), tz) => {
   try {
-    const [listings, portals] = await Promise.all([
-      HqGovListing.find({ status: { $in: ["reviewing", "bidding"] } }).select("title agency url status dueAt questionsDueAt checklist").lean(),
-      HqGovPortal.find({ active: true }).select("name url terms everyDays lastCheckedAt registration active").lean(),
-    ]);
-    return [...gov.deadlineTodos(listings, { now, tz }), ...gov.portalTodos(portals, { now, tz })];
+    const listings = await HqGovListing.find({ status: { $in: ["reviewing", "bidding"] } }).select("title agency url status dueAt questionsDueAt checklist").lean();
+    return gov.deadlineTodos(listings, { now, tz });
   } catch {
     return [];
   }

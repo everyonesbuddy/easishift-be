@@ -23,7 +23,8 @@ const hqGovListingSchema = new mongoose.Schema(
     questionsDueAt: { type: Date, default: null },
     value: { type: String, trim: true, default: "" }, // as written, e.g. "$25,000/yr"
     matched: { type: String, trim: true, default: "" }, // why the feed picked it up
-    portalId: { type: mongoose.Schema.Types.ObjectId, ref: "HqGovPortal", default: null }, // the place we found it by hand
+    portalId: { type: mongoose.Schema.Types.ObjectId, ref: "HqGovPortal", default: null }, // the place we found it by hand (older listings)
+    foundOn: { type: String, trim: true, default: "" }, // where we found it: "Euna", "Georgia Procurement Registry", a city's website…
     status: { type: String, enum: ["new", "reviewing", "bidding", "submitted", "won", "lost", "passed"], default: "new" },
     notes: { type: String, default: "" },
     checklist: { type: [{ text: { type: String, trim: true }, done: { type: Boolean, default: false } }], default: [] },

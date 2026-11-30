@@ -81,20 +81,26 @@ const DAY = 24 * 60 * 60 * 1000;
 const DONE = /won|signed all|not interested|do not|closed|lost|dead/i;
 // Who to talk to at the group, best first.
 const GROUP_ROLES = ["regional", "owner", "executive_director", "administrator"];
+// Who to ask for at one of its facilities: the department heads first (they're who say yes).
+const BUILDING_ROLES = ["don", "scheduler", "dietary", "housekeeping", "dept_head", "administrator", "executive_director", "other"];
+const firstName = (c) => String(c?.name || "").trim().split(/\s+/)[0] || "";
 
 /**
- * This week's group conversations: a group with a building that pays is the
- * moment to talk about its other buildings ("Silver Comet uses it"). Each
- * group's next step when it's due, else a nudge to plan one. Groups with no
- * paying building aren't worked yet: their buildings are, one by one.
+ * Grow inside a group: groups where we already have a facility (one pays,
+ * or department heads are in at two or more). For each: what got us in, the
+ * facilities still to find (unnamed placeholders, or no count yet), the
+ * facilities to call next (mentioning the one that's in), and the talk with
+ * the group itself, with its next step. Every open group shows, so none
+ * sits forgotten; `kind` says when its group talk is due (late, due, plan
+ * when there's no next step, later when it's after this week).
  * paid: Set of tenantIds on a paid plan; inside: facilities with a
- * department head in (talked, booked or replied). A group opens when one
- * facility pays, or department heads are in at two or more.
+ * department head in (talked, booked or replied); fake: tenantIds of
+ * workspaces tagged test, demo or app review.
  */
 function groupTodos({ facilities: all = [], contacts = [], paid = new Set(), inside = new Map(), fake = new Set(), now = new Date(), weekEnd = new Date(now.getTime() + 7 * DAY) } = {}) {
   const out = [];
-  // Facilities linked to a workspace tagged test, demo or app review aren't real: they never count.
-  const facilities = all.filter((f) => !(f.tenantId && fake.has(String(f.tenantId))));
+  // Test records, and facilities on a workspace tagged test, demo or app review, aren't real: they never count.
+  const facilities = all.filter((f) => !f.test && !(f.tenantId && fake.has(String(f.tenantId))));
   for (const g of facilities) {
     if (g.accountType !== "group" || DONE.test(g.stage || "")) continue;
     const key = norm(g.group || g.name);
@@ -103,38 +109,74 @@ function groupTodos({ facilities: all = [], contacts = [], paid = new Set(), ins
     // Department heads in at two or more of its facilities is proof too ("your DONs at A and B are using it").
     const dhIn = buildings.filter((f) => !f.placeholder && !paying.includes(f) && (inside.has(String(f._id)) || f.tenantId));
     if (!paying.length && dhIn.length < 2) continue;
-    const others = Math.max(buildings.length, Number(g.buildingsInGroup) || 0) - paying.length;
-    if (others <= 0) continue;
+    const inIds = new Set([...paying, ...dhIn].map((f) => String(f._id)));
+    const placeholders = buildings.filter((f) => f.placeholder);
+    const named = buildings.filter((f) => !f.placeholder);
+    const expected = Number(g.buildingsInGroup) || null;
+    const total = Math.max(buildings.length, expected || 0);
+    const others = total - inIds.size;
+    // Facilities to call next: named, not in yet, with the best person we know there.
+    const reach = named
+      .filter((f) => !inIds.has(String(f._id)))
+      .map((f) => {
+        const here = contacts.filter((c) => String(c.facilityId) === String(f._id)).sort((a, b) => (BUILDING_ROLES.indexOf(a.role) + 1 || 9) - (BUILDING_ROLES.indexOf(b.role) + 1 || 9));
+        const c = here[0];
+        return {
+          id: String(f._id),
+          name: f.name,
+          place: [f.city, f.state].filter(Boolean).join(", "),
+          phone: c?.phone || f.frontDeskPhone || f.scheduler?.phone || "",
+          step: buildingStep(f, { paid, inside }),
+          contact: c ? { id: String(c._id), name: c.name || "", title: c.title || "", phone: c.phone || "", email: c.email || "", firstName: firstName(c) } : null,
+        };
+      })
+      .sort((a, b) => Number(Boolean(b.phone)) - Number(Boolean(a.phone)) || a.name.localeCompare(b.name));
+    const countUnknown = !expected && named.length <= inIds.size;
+    // Nothing more to find or call: the group is done for now. (No count yet means: find out how many they have.)
+    if (others <= 0 && !reach.length && !placeholders.length && !countUnknown) continue;
     const people = contacts.filter((c) => String(c.facilityId) === String(g._id)).sort((a, b) => (GROUP_ROLES.indexOf(a.role) + 1 || 9) - (GROUP_ROLES.indexOf(b.role) + 1 || 9));
     const who = people[0];
     const list = (fs) => `${fs.map((f) => f.name).slice(0, 3).join(", ")}${fs.length > 3 ? ` and ${fs.length - 3} more` : ""}`;
-    const proof = paying.length
-      ? `${list(paying)} ${paying.length === 1 ? "uses" : "use"} WiserShifts`
-      : `Department heads are in at ${list(dhIn)}`;
+    const proof = paying.length ? `${list(paying)} ${paying.length === 1 ? "uses" : "use"} WiserShifts` : `Department heads are in at ${list(dhIn)}`;
     const base = {
       refId: String(g._id),
       name: g.name,
+      website: g.website || "",
       proof,
       proofKind: paying.length ? "paying" : "department_heads",
       proofNames: (paying.length ? paying : dhIn).map((f) => f.name),
       inFacilities: [...paying.map((f) => ({ id: String(f._id), name: f.name, how: "Paying" })), ...dhIn.map((f) => ({ id: String(f._id), name: f.name, how: f.tenantId ? "Using it" : "Department head in" }))],
       nextStep: g.nextStep || "",
-      others,
+      others: Math.max(0, others),
+      total,
+      // Still to find: unnamed facilities, or we don't know how many they have.
+      find: { placeholders: placeholders.map((f) => ({ id: String(f._id), name: f.name })), countUnknown },
+      reach,
       person: who ? [who.name, who.title].filter(Boolean).join(", ") : "",
       contactId: who ? String(who._id) : null,
-      firstName: who ? String(who.name || "").trim().split(/\s+/)[0] : "",
+      firstName: firstName(who),
       phone: who?.phone || "",
       email: who?.email || "",
     };
     if (g.nextDate && new Date(g.nextDate) < weekEnd) {
       const late = new Date(g.nextDate) < new Date(now.getTime() - DAY / 2);
-      out.push({ ...base, kind: late ? "late" : "due", at: new Date(g.nextDate), title: late ? "Overdue" : "Due this week", detail: g.nextStep || `Talk about the other ${others} buildings` });
-    } else if (!g.nextDate) {
-      out.push({ ...base, kind: "plan", at: null, title: who ? `Talk to ${who.name}` : "Find who runs operations", detail: `${proof}. ${others} other ${others === 1 ? "building" : "buildings"} in ${g.name}.` });
+      out.push({ ...base, kind: late ? "late" : "due", at: new Date(g.nextDate), title: late ? "Overdue" : "Due this week", detail: g.nextStep || `Talk about the other ${others} facilities` });
+    } else if (g.nextDate) {
+      out.push({ ...base, kind: "later", at: new Date(g.nextDate), title: "Next talk", detail: g.nextStep || "" });
+    } else {
+      out.push({ ...base, kind: "plan", at: null, title: who ? `Talk to ${who.name}` : "Find who runs operations", detail: `${proof}. ${others} other ${others === 1 ? "facility" : "facilities"} in ${g.name}.` });
     }
   }
-  const rank = { late: 0, due: 1, plan: 2 };
+  const rank = { late: 0, due: 1, plan: 2, later: 3 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || (a.at || 0) - (b.at || 0) || a.name.localeCompare(b.name));
+}
+
+/** The facilities and people being worked inside a group: kept off the first-facility lists. */
+function expandingIds(groups = [], contacts = []) {
+  const ids = new Set();
+  for (const g of groups) for (const r of g.reach || []) ids.add(r.id);
+  for (const c of contacts) if (c.facilityId && ids.has(String(c.facilityId))) ids.add(String(c._id));
+  return ids;
 }
 
 /** Where each building in a group is, for the group's page. */
@@ -147,4 +189,4 @@ function buildingStep(f, { paid = new Set(), inside = new Map() } = {}) {
   return { key: "new", label: "Not called yet" };
 }
 
-module.exports = { planGroups, newGroup, MAX_PLACEHOLDERS, norm, groupTodos, buildingStep };
+module.exports = { planGroups, newGroup, MAX_PLACEHOLDERS, norm, groupTodos, expandingIds, buildingStep };

@@ -1899,3 +1899,28 @@ test("groups: a facility on a test workspace never counts, and placeholders aren
   const real = groupTodos({ facilities, paid: new Set(["test1"]), now });
   assert.deepEqual(real[0].inFacilities, [{ id: "t", name: "My Test Facility", how: "Paying" }]);
 });
+
+test("renaming a group moves its facilities and people to the new name", async () => {
+  const HqFacility = require("../models/hqFacilityModel");
+  const HqContact = require("../models/hqContactModel");
+  const orig = [HqFacility.findById, HqFacility.findByIdAndUpdate, HqFacility.updateMany, HqFacility.exists, HqContact.updateMany];
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
+  const id = "6650f0a1b2c3d4e5f6a7b8c9";
+  let set;
+  const moved = [];
+  HqFacility.findById = () => q({ _id: id, name: "Newaldaya", group: "Newaldaya", accountType: "group" });
+  HqFacility.findByIdAndUpdate = (_, u) => ((set = u.$set), q({ _id: id, accountType: "group", ...u.$set }));
+  HqFacility.updateMany = async (f, u) => moved.push(["facility", f.group, u.$set.group]);
+  HqFacility.exists = async () => true;
+  HqContact.updateMany = async (f, u) => moved.push(["contact", f.group, u.$set.group]);
+  let out;
+  const res = { status: () => res, json: (b) => ((out = b), res) };
+  try {
+    await require("../controllers/hqController").updateFacility({ params: { id }, body: { name: "Newaldaya Lifescape" }, hqUser: { name: "x" } }, res, (e) => { throw e; });
+  } finally {
+    [HqFacility.findById, HqFacility.findByIdAndUpdate, HqFacility.updateMany, HqFacility.exists, HqContact.updateMany] = orig;
+  }
+  assert.equal(set.group, "Newaldaya Lifescape", "a group's group is its name");
+  assert.deepEqual(moved, [["facility", "Newaldaya", "Newaldaya Lifescape"], ["contact", "Newaldaya", "Newaldaya Lifescape"]]);
+  assert.equal(out.facility.name, "Newaldaya Lifescape");
+});

@@ -497,8 +497,16 @@ exports.updateFacility = async (req, res, next) => {
     if (body.website !== undefined) body.domain = domainOf(body.website);
     // A placeholder you've renamed is a real building now.
     if (body.name && !/ · Facility \d+$/.test(body.name) && body.placeholder === undefined) body.placeholder = false;
+    // A group's name is its group: renaming it moves its facilities and people along.
+    const before = body.name ? await HqFacility.findById(req.params.id).select("name group accountType").lean() : null;
+    const isGroup = (body.accountType || before?.accountType) === "group";
+    if (isGroup && body.name) body.group = body.name.trim();
     const facility = await HqFacility.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }).lean();
     if (!facility) return res.status(404).json({ message: "Not found" });
+    if (isGroup && before?.group && before.group !== body.group) {
+      await HqFacility.updateMany({ group: before.group, _id: { $ne: facility._id } }, { $set: { group: body.group } });
+      await HqContact.updateMany({ group: before.group }, { $set: { group: body.group } });
+    }
     await ensureGroupRecord(facility);
     if (body.test !== undefined) {
       const people = await HqContact.find({ facilityId: facility._id }).distinct("_id");

@@ -1839,13 +1839,14 @@ test("playbook v31: the calls campaign is named for its three steps, unless you 
     const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
     HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 30 } } : null);
     HqSync.updateOne = async () => ({});
-    HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", title }]);
+    HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", title }, { _id: "rc", seedKey: "email-recaps", title: "Email: the recap after a call" }]);
     HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, u.$set);
     try {
       await require("../controllers/hqPlaybookController").ensureSeeded();
     } finally {
       [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
     }
+    assert.equal(sets.get("rc")?.title, "Email: recap after each call → reminder before the setup");
     return sets.get("fd")?.title;
   };
   assert.equal(await run("Calls (reach a department head)"), "Calls: front desk → department head → executive director");

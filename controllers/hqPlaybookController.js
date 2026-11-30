@@ -193,16 +193,21 @@ async function migrateV27() {
 }
 
 /**
- * Version 31: the calls campaign is named for the three steps it carries.
- * Only if it still has a name we gave it.
+ * Version 31: the calls campaign is named for the three steps it carries,
+ * and the recap campaign for what it sends. Only names we gave them change.
  */
 async function migrateV31() {
   const v26 = require("../utils/hq/playbookOneListV26");
   const names = [...v26.FROM.title, v26.TITLE];
   const plays = await HqPlaybookPlay.find({}).select("seedKey title").lean();
-  for (const p of plays || []) if (p.seedKey === "calls-front-desk" && names.includes(p.title)) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: CALLS_TITLE } });
+  const recap = require("../utils/hq/playbookRecapsV28").PLAY.title;
+  for (const p of plays || []) {
+    if (p.seedKey === "calls-front-desk" && names.includes(p.title)) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: CALLS_TITLE } });
+    if (p.seedKey === "email-recaps" && p.title === recap) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: { title: RECAP_TITLE } });
+  }
 }
 const CALLS_TITLE = "Calls: front desk → department head → executive director";
+const RECAP_TITLE = "Email: recap after each call → reminder before the setup";
 
 /**
  * Version 30: the group scripts (step 4) go on the calls campaign, after

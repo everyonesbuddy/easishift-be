@@ -1856,10 +1856,9 @@ test("playbook v30: the group scripts (step 4) join the calls campaign once", as
   } finally {
     [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
   }
-  const { SISTER_SCRIPTS } = require("../utils/hq/playbookSisterScriptsV32");
-  // v30 adds the group scripts once, after yours; v32 then adds the next-facility ones (the stub doesn't keep v30's write).
-  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label).filter((l) => !/^Next facility/.test(l)), ["Mine", GROUP_SCRIPTS[0].label], "v32 builds on what's there");
-  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label).filter((l) => /^Next facility/.test(l)), SISTER_SCRIPTS.map((x) => x.label), "next-facility scripts added once");
+  // Run from the start, the last version (v33) leaves the direct scripts, then yours.
+  const { PLAYS } = require("../utils/hq/playbookDirectV33");
+  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label), [...PLAYS["calls-front-desk"].map((x) => x.label), "Mine"], "every seeded script once, yours kept");
 });
 
 test("playbook v31: the calls campaign is named for its three steps, unless you renamed it", async () => {
@@ -1932,4 +1931,60 @@ test("assistant executive directors: their own role, worked like an executive di
   assert.equal(roleFromTitle("Executive Director"), "executive_director");
   assert.equal(roleFromTitle("Assistant Director of Nursing"), "don");
   assert.ok(LEADERSHIP.includes("assistant_ed"));
+});
+
+test("deleting a group deletes its facilities, people and to-dos; a facility with a workspace stays on its own", async () => {
+  const HqFacility = require("../models/hqFacilityModel");
+  const HqContact = require("../models/hqContactModel");
+  const HqActivity = require("../models/hqActivityModel");
+  const HqWeekPlan = require("../models/hqWeekPlanModel");
+  const keep = [HqFacility.findById, HqFacility.find, HqFacility.deleteMany, HqFacility.updateMany, HqContact.find, HqContact.deleteMany, HqActivity.deleteMany, HqWeekPlan.updateMany];
+  const gid = "6650f0a1b2c3d4e5f6a7b8c9";
+  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x, distinct: async () => x });
+  const calls = {};
+  HqFacility.findById = () => q({ _id: gid, accountType: "group", group: "Newaldaya", name: "Newaldaya" });
+  HqFacility.find = () => q([{ _id: "a", name: "Bryhl" }, { _id: "b", name: "Silver Comet", tenantId: "t1" }]);
+  HqFacility.deleteMany = async (f) => (calls.facilities = f._id.$in.map(String));
+  HqFacility.updateMany = async (f, u) => (calls.kept = [f._id.$in.map(String), u.$set]);
+  HqContact.find = () => q(["p1", "p2"]);
+  HqContact.deleteMany = async (f) => (calls.people = f._id.$in);
+  HqActivity.deleteMany = async () => (calls.activities = true);
+  HqWeekPlan.updateMany = async (_, u) => (calls.todos = u.$pull.items.$or[0].refId.$in.map(String));
+  let out;
+  const res = { status: () => res, json: (b) => ((out = b), res) };
+  try {
+    await require("../controllers/hqController").deleteFacility({ params: { id: gid } }, res, (e) => { throw e; });
+  } finally {
+    [HqFacility.findById, HqFacility.find, HqFacility.deleteMany, HqFacility.updateMany, HqContact.find, HqContact.deleteMany, HqActivity.deleteMany, HqWeekPlan.updateMany] = keep;
+  }
+  assert.deepEqual(calls.facilities, [gid, "a"]);
+  assert.deepEqual(calls.people, ["p1", "p2"]);
+  assert.deepEqual(calls.todos, [gid, "a", "p1", "p2"], "their to-dos come off the list");
+  assert.deepEqual(calls.kept, [["b"], { group: "" }], "Silver Comet has a workspace: it stays, on its own");
+  assert.deepEqual(out.kept, ["Silver Comet"]);
+});
+
+test("playbook v33: direct scripts replace every seeded one (edited too); yours stay", async () => {
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const v33 = require("../utils/hq/playbookDirectV33");
+  const v24 = require("../utils/hq/playbookChampionsV24");
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const keep = [HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
+  const sets = new Map();
+  HqPlaybookPlay.find = () => ({ select: () => ({ lean: async () => [
+    { _id: "fd", seedKey: "calls-front-desk", steps: v26.STEPS, scripts: [{ ...v24.PLAY_TEXT["calls-front-desk"].scripts[0], body: "edited" }, { label: "My own opener", body: "mine" }] },
+    { _id: "rc", seedKey: "email-recaps", steps: ["mine"], scripts: [] },
+  ] }) });
+  HqPlaybookPlay.updateOne = async (f, u) => sets.set(f._id, u.$set);
+  try {
+    await require("../controllers/hqPlaybookController")._migrateV33();
+  } finally {
+    [HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = keep;
+  }
+  const fd = sets.get("fd").scripts.map((x) => x.label);
+  assert.deepEqual(fd, [...v33.PLAYS["calls-front-desk"].map((x) => x.label), "My own opener"], "the edited seeded opener is replaced; yours stays last");
+  assert.deepEqual(sets.get("fd").steps, v33.CALL_STEPS);
+  assert.equal(sets.get("rc").steps, undefined, "edited steps stay");
+  assert.ok(fd.some((l) => /^\d+\. Department head: open/.test(l)) && fd.some((l) => /^Executive director · .*department head sent you/i.test(l)) && fd.some((l) => /^Group · .*already uses it/.test(l)), "labels This week picks by");
+  assert.match(v33.CALLS[0].body, /transfer me to the person in charge of building the weekly schedules for your nurses and aides/);
 });

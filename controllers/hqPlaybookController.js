@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 32;
+const SEED_VERSION = 33;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -120,17 +120,22 @@ async function runSeed() {
   if (version < 30) await migrateV30();
   if (version < 31) await migrateV31();
   if (version < 32) await migrateV32();
+  if (version < 33) await migrateV33();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
 /** Every script text we've ever seeded, so we can tell ours (never edited) from yours. */
 function seededScriptKeys() {
   const keys = new Set();
+  const labels = new Set(); // every label we ever seeded, to replace a seeded script even after it was edited
   const key = (x) => JSON.stringify([(x.label || "").trim(), (x.subject || "").trim(), (x.body || "").trim()]);
   const walk = (v, depth = 0) => {
     if (!v || typeof v !== "object" || depth > 6) return;
     if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
-    if (typeof v.label === "string" && typeof v.body === "string") keys.add(key(v));
+    if (typeof v.label === "string" && typeof v.body === "string") {
+      keys.add(key(v));
+      labels.add(v.label.trim());
+    }
     for (const x of Object.values(v)) walk(x, depth + 1);
   };
   walk(seed);
@@ -149,7 +154,8 @@ function seededScriptKeys() {
   walk(require("../utils/hq/playbookSisterScriptsV32").SISTER_SCRIPTS);
   walk(require("../utils/hq/playbookChampionsV24").PLAY_TEXT);
   walk(require("../utils/hq/playbookChampionsV24").REFERRAL_PLAY);
-  return { keys, key };
+  walk(require("../utils/hq/playbookDirectV33").PLAYS);
+  return { keys, key, labels };
 }
 
 /**
@@ -210,6 +216,28 @@ async function migrateV31() {
 }
 const CALLS_TITLE = "Calls: front desk → department head → executive director";
 const RECAP_TITLE = "Email: recap after each call → reminder before the setup";
+
+/**
+ * Version 33: direct scripts (who you are, why you're calling, one question;
+ * a 30-day free trial). On the calls campaign, the recap emails and the
+ * referral ask, every script we seeded is replaced, even one you edited;
+ * scripts you added yourself stay, after the new ones. The calls steps
+ * change if you never edited them.
+ */
+async function migrateV33() {
+  const v33 = require("../utils/hq/playbookDirectV33");
+  const v26 = require("../utils/hq/playbookOneListV26");
+  const { keys, key, labels } = seededScriptKeys();
+  const plays = await HqPlaybookPlay.find({ seedKey: { $in: Object.keys(v33.PLAYS) } }).select("seedKey steps scripts").lean();
+  for (const p of plays || []) {
+    const fresh = v33.PLAYS[p.seedKey];
+    if (!fresh) continue;
+    const yours = (p.scripts || []).filter((x) => !keys.has(key(x)) && !labels.has(String(x.label || "").trim()));
+    const set = { scripts: [...fresh, ...yours] };
+    if (p.seedKey === "calls-front-desk" && JSON.stringify(p.steps) === JSON.stringify(v26.STEPS)) set.steps = v33.CALL_STEPS;
+    await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
+  }
+}
 
 /**
  * Version 32: scripts for calling the next facility in a group we're in,
@@ -979,3 +1007,4 @@ exports.updateMeta = async (req, res, next) => {
 
 module.exports.ensureSeeded = ensureSeeded;
 module.exports.scoreboard = scoreboard;
+module.exports._migrateV33 = migrateV33; // for tests

@@ -1988,3 +1988,13 @@ test("playbook v33: direct scripts replace every seeded one (edited too); yours 
   assert.ok(fd.some((l) => /^\d+\. Department head: open/.test(l)) && fd.some((l) => /^Executive director · .*department head sent you/i.test(l)) && fd.some((l) => /^Group · .*already uses it/.test(l)), "labels This week picks by");
   assert.match(v33.CALLS[0].body, /transfer me to the person in charge of building the weekly schedules for your nurses and aides/);
 });
+
+test("this week's to-dos show a facility's and a person's current name", () => {
+  const { _liveNames } = require("../controllers/hqWeekController");
+  const f = { _id: "f2", name: "A.G. Rhodes Cobb Senior Rehabilitation Services Marietta", city: "Marietta", state: "GA" };
+  const facById = new Map([["f2", f]]);
+  const contactById = new Map([["c1", { _id: "c1", name: "Dana Reed", title: "DON", facilityId: "f2" }]]);
+  assert.deepEqual(_liveNames({ kind: "facility", refId: "f2", title: "A.G. Rhodes · Facility 2" }, facById, contactById), { title: f.name, detail: "Marietta, GA" });
+  assert.deepEqual(_liveNames({ kind: "contact", refId: "c1", title: "old" }, facById, contactById), { title: "Dana Reed, DON", detail: `${f.name} · Marietta, GA` });
+  assert.deepEqual(_liveNames({ kind: "facility", refId: "gone", title: "Kept" }, facById, contactById), {}, "a record that's gone keeps the saved name");
+});

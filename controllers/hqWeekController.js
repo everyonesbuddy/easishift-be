@@ -120,6 +120,25 @@ async function loadWeek(ctx) {
 }
 
 /** The week as the page shows it: each play with its target, progress, list and "more". */
+/**
+ * A to-do's name and detail from the record as it is now, not as it was when
+ * the to-do was made: rename a facility (or a placeholder "… · Facility 2")
+ * or a person and every to-do for them shows the new name.
+ */
+function liveNames(t, facById, contactById) {
+  if (t.kind === "facility") {
+    const f = facById.get(String(t.refId));
+    return f ? { title: f.name, detail: plan.facilityTodo(f, "").detail } : {};
+  }
+  if (t.kind === "contact") {
+    const c = contactById.get(String(t.refId));
+    if (!c) return {};
+    const row = plan.contactTodo(c, facById, "");
+    return { title: row.title, detail: row.detail };
+  }
+  return {};
+}
+
 async function view(doc, ctx) {
   const blogId = (ctx.plays.find(blog.isBlogPlay) || {})._id; // the blog campaign: pieces already on the blog show as done
   const itemById = new Map(ctx.items.map((i) => [String(i._id), i]));
@@ -174,8 +193,9 @@ async function view(doc, ctx) {
     const isCall = playById.get(String(t.playId))?.channel === "calls";
     return phone ? { phone } : isCall ? { needsPhone: true, website: f?.website || "", place: [f?.city, f?.state].filter(Boolean).join(", "), placeholder: Boolean(f?.placeholder), group: f?.group || "" } : {};
   };
+  const live = (t) => liveNames(t, facById, contactById);
   const todo = (t) => {
-    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, stage: t.stage || "", ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "" };
+    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, stage: t.stage || "", ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "", ...live(t) };
     if (t.kind === "content") {
       const i = itemById.get(String(t.refId));
       if (!i) return null; // the piece was deleted
@@ -568,3 +588,5 @@ exports.setOutcome = async (req, res, next) => {
 };
 
 exports._test = { personLeft, undoLeft, replacementFrom, view };
+
+module.exports._liveNames = liveNames; // for tests

@@ -679,15 +679,28 @@ exports.deleteContact = async (req, res, next) => {
 exports.deleteFacility = async (req, res, next) => {
   try {
     if (!isId(req.params.id)) return res.status(404).json({ message: "Not found" });
-    const f = await HqFacility.findById(req.params.id).select("tenantId").lean();
+    const f = await HqFacility.findById(req.params.id).select("tenantId accountType group name").lean();
     if (!f) return res.status(404).json({ message: "Not found" });
     if (f.tenantId) return res.status(400).json({ message: "This facility has a WiserShifts workspace, so it stays." });
+    // Deleting a group deletes the facilities under it. One with a WiserShifts workspace stays, on its own.
+    const under =
+      f.accountType === "group" && f.group
+        ? await HqFacility.find({ group: f.group, _id: { $ne: f._id }, accountType: { $nin: ["group", "company"] } }).select("tenantId name").lean()
+        : [];
+    const kept = under.filter((x) => x.tenantId);
+    const ids = [f._id, ...under.filter((x) => !x.tenantId).map((x) => x._id)];
+    const people = await HqContact.find({ $or: [{ facilityId: { $in: ids } }, ...(f.accountType === "group" && f.group ? [{ group: f.group, facilityId: null }] : [])] }).distinct("_id");
+    const HqWeekPlan = require("../models/hqWeekPlanModel");
+    const gone = [...ids, ...(people || [])];
     await Promise.all([
-      HqFacility.deleteOne({ _id: f._id }),
-      HqContact.deleteMany({ facilityId: f._id }),
-      HqActivity.deleteMany({ facilityId: f._id }),
+      HqFacility.deleteMany({ _id: { $in: ids } }),
+      HqContact.deleteMany({ _id: { $in: people || [] } }),
+      HqActivity.deleteMany({ $or: [{ facilityId: { $in: ids } }, { contactId: { $in: people || [] } }] }),
+      // Their to-dos come off every week's list (what's done stays as history).
+      HqWeekPlan.updateMany({}, { $pull: { items: { done: { $ne: true }, $or: [{ refId: { $in: gone } }, { facilityId: { $in: ids } }] } } }),
+      kept.length ? HqFacility.updateMany({ _id: { $in: kept.map((x) => x._id) } }, { $set: { group: "" } }) : null,
     ]);
-    res.json({ ok: true });
+    res.json({ ok: true, deleted: ids.length, people: (people || []).length, kept: kept.map((x) => x.name) });
   } catch (err) {
     next(err);
   }

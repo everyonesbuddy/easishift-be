@@ -1998,3 +1998,95 @@ test("this week's to-dos show a facility's and a person's current name", () => {
   assert.deepEqual(_liveNames({ kind: "contact", refId: "c1", title: "old" }, facById, contactById), { title: "Dana Reed, DON", detail: `${f.name} · Marietta, GA` });
   assert.deepEqual(_liveNames({ kind: "facility", refId: "gone", title: "Kept" }, facById, contactById), {}, "a record that's gone keeps the saved name");
 });
+
+test("referral asks: department heads at buildings using WiserShifts, every 30 days", () => {
+  const { referralAsks } = require("../utils/hq/referralAsks");
+  const now = new Date("2026-12-04T15:00:00Z");
+  const days = (n) => new Date(now - n * 86400000);
+  const facilities = [
+    { _id: "f1", name: "Silver Comet", tenantId: "t1" }, // paying
+    { _id: "f2", name: "New Trial", tenantId: "t2" }, // 5 days in: too soon
+    { _id: "f3", name: "Old Trial", tenantId: "t3" }, // 20 days in, no department head on file
+    { _id: "f4", name: "Just a lead" }, // not using it
+  ];
+  const workspaces = [
+    { tenantId: "t1", paid: true, createdAt: days(60) },
+    { tenantId: "t2", paid: false, createdAt: days(5) },
+    { tenantId: "t3", paid: false, createdAt: days(20) },
+  ];
+  const contacts = [
+    { _id: "c1", name: "James Williams", role: "dietary", title: "Dietary manager", facilityId: "f1" },
+    { _id: "c2", name: "Ann Lee", role: "don", facilityId: "f1" },
+    { _id: "c3", name: "Pat ED", role: "executive_director", facilityId: "f1" }, // not a champion
+    { _id: "c4", name: "Kim New", role: "scheduler", facilityId: "f2" },
+    { _id: "c5", name: "Lee Lead", role: "don", facilityId: "f4" },
+  ];
+  const asks = [{ contactId: "c2", at: days(10) }]; // asked recently
+  const out = referralAsks({ facilities, contacts, workspaces, asks, now });
+  assert.deepEqual(out.map((t) => [t.kind, t.refId]), [["ask", "c1"], ["add", "f3"]]);
+  assert.equal(out[0].title, "Ask James for a referral");
+  assert.match(out[0].detail, /Dietary manager at Silver Comet · never asked/);
+  assert.match(out[1].title, /Old Trial/);
+
+  // Asked 31 days ago: due again, and shows when.
+  const again = referralAsks({ facilities, contacts, workspaces, asks: [{ contactId: "c2", at: days(31) }, { contactId: "c1", at: days(2) }], now });
+  assert.deepEqual(again.map((t) => t.refId), ["c2", "f3"]);
+  assert.match(again[0].detail, /last asked/);
+});
+
+test("payment to-dos: failed payments and overdue invoices, worst first, tests left out", () => {
+  const { paymentTodos } = require("../utils/hq/money");
+  const now = new Date("2026-12-04T15:00:00Z");
+  const list = [
+    { id: "s1", tenantId: "t1", customer: "Silver Comet LLC", status: "active", monthly: 199 },
+    { id: "s2", tenantId: "", customer: "Oak Manor", status: "past_due", monthly: 149 },
+    { id: "s3", tenantId: "", customer: "Paid Up", status: "active", monthly: 99 },
+    { id: "s4", tenantId: "", customer: "Test", status: "past_due", monthly: 0.5, test: true },
+    { id: "s5", tenantId: "", customer: "Gone", status: "canceled", monthly: 99 },
+  ];
+  const timing = { s1: { open: { amount: 199, daysOverdue: 18 } }, s3: { open: { amount: 99, daysOverdue: 0 } } };
+  const places = new Map([["t1", { facility: "Silver Comet" }]]);
+  const out = paymentTodos({ list, timing, places, lastNudge: { s1: { at: new Date("2026-11-20T15:00:00Z") } }, now });
+  assert.deepEqual(out.map((t) => t.refId), ["s2", "s1"], "a failed payment first, then the overdue invoice; paid-up, test and canceled left out");
+  assert.equal(out[1].title, "Payment owed: Silver Comet");
+  assert.equal(out[1].detail, "$199.00 · 18 days overdue · last nudged Nov 20");
+  assert.match(out[0].detail, /payment failed · not nudged yet/);
+});
+
+test("pipeline: each building by what actually happened, not touched and dead ones counted", () => {
+  const { pipeline } = require("../utils/hq/pipeline");
+  const now = new Date("2026-12-04T15:00:00Z");
+  const d = (n) => new Date(now - n * 86400000);
+  const facilities = [
+    { _id: "a", name: "Called Twice" },
+    { _id: "b", name: "Talked", nextDate: d(2), nextStep: "Call the DON" }, // late
+    { _id: "c", name: "Booked" },
+    { _id: "e", name: "Trialing", tenantId: "t1" },
+    { _id: "f", name: "Silver Comet", tenantId: "t2" },
+    { _id: "g", name: "Never Touched" },
+    { _id: "h", name: "Said No" },
+    { _id: "i", name: "The Group", accountType: "group" },
+  ];
+  const acts = [
+    { facilityId: "a", kind: "call", outcome: "voicemail", at: d(3) },
+    { facilityId: "a", kind: "call", outcome: "no_answer", at: d(5) },
+    { facilityId: "b", kind: "call", outcome: "reached", at: d(4) },
+    { facilityId: "c", kind: "call", outcome: "booked", at: d(1) },
+    { facilityId: "h", kind: "call", outcome: "reached", at: d(9) },
+    { facilityId: "h", kind: "call", outcome: "not_interested", at: d(2) },
+  ];
+  const workspaces = [
+    { tenantId: "t1", paid: false, trialDaysLeft: 6 },
+    { tenantId: "t2", paid: true },
+  ];
+  const out = pipeline({ facilities, acts, workspaces, now });
+  const by = Object.fromEntries(out.columns.map((c) => [c.key, c.cards.map((x) => x.name)]));
+  assert.deepEqual(by, { calling: ["Called Twice"], reached: ["Talked"], booked: ["Booked"], trial: ["Trialing"], paying: ["Silver Comet"] });
+  assert.equal(out.untouched, 1);
+  assert.equal(out.setAside, 1);
+  const talked = out.columns[1].cards[0];
+  assert.equal(talked.late, true);
+  assert.equal(talked.lastWhat, "Talked");
+  assert.equal(out.columns[0].cards[0].noNext, true, "no next step set");
+  assert.equal(out.columns[3].cards[0].trialDaysLeft, 6);
+});

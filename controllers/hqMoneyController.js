@@ -108,6 +108,30 @@ async function stripeYear(year, refresh) {
   }
 }
 
+/**
+ * This week's payment to-dos (failed payments and overdue invoices). Uses
+ * the cached Stripe read; when it isn't ready within a few seconds the week
+ * loads without them and they show on the next load. Never throws.
+ */
+exports.todos = async (now = new Date()) => {
+  try {
+    if (!stripe()) return [];
+    const load = stripeYear(now.getUTCFullYear(), false);
+    const st = await Promise.race([load, new Promise((r) => setTimeout(() => r(null), 4000))]);
+    if (!st || !st.configured || st.error) return [];
+    const list = st.subs?.list || [];
+    const byCustomer = new Map((await Tenant.find({ stripeCustomerId: { $in: list.map((x) => x.customerId).filter(Boolean) } }).select("stripeCustomerId").lean()).map((t) => [t.stripeCustomerId, String(t._id)]));
+    const rows = list.map((x) => (!x.tenantId && byCustomer.has(x.customerId) ? { ...x, tenantId: byCustomer.get(x.customerId) } : x));
+    const places = await require("../utils/hq/places").placesByTenant(rows.map((x) => x.tenantId));
+    const nudges = await HqMoneyNudge.find({ subscriptionId: { $in: rows.map((x) => x.id) }, test: false }).sort({ createdAt: -1 }).lean();
+    const lastNudge = {};
+    for (const n of nudges) if (!lastNudge[n.subscriptionId]) lastNudge[n.subscriptionId] = { at: n.createdAt };
+    return money.paymentTodos({ list: rows, timing: st.timing, places, lastNudge, now });
+  } catch {
+    return [];
+  }
+};
+
 const plain = (e) => ({ ...e, _id: String(e._id), months: e.months instanceof Map ? Object.fromEntries(e.months) : e.months || {} });
 
 /** GET /hq/money?year= : the P&L by month, MRR, customers and expenses. */

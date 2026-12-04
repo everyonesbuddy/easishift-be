@@ -342,4 +342,40 @@ function cashSummary({ txs = [], keep = () => true, balance = null, payouts = nu
   };
 }
 
-module.exports = { billing, paymentTiming, cashSummary, invoiceSub, MONTHS, wiserShifts, customerId, money, parseExpenseSheet, sheetCsvUrl, costFor, incomeByMonth, monthlyValue, subscriptionSummary, profitAndLoss, keyOfDate };
+/**
+ * This week's money to-dos: every subscription whose payment failed or that
+ * has an invoice past its due date, worst first. Tests and canceled ones
+ * are left out. places: tenantId → { facility, group }; lastNudge: sub id →
+ * { at }. Pure; tested.
+ */
+const OWING = new Set(["past_due", "unpaid", "incomplete"]);
+function paymentTodos({ list = [], timing = null, places = new Map(), lastNudge = {}, now = new Date() } = {}) {
+  const out = [];
+  const shortDay = (d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
+  for (const s of list) {
+    if (s.test || s.status === "canceled" || s.status === "incomplete_expired") continue;
+    const open = timing?.[s.id]?.open || null;
+    const overdue = open?.daysOverdue || 0;
+    if (!OWING.has(s.status) && overdue <= 0) continue;
+    const place = places.get(String(s.tenantId)) || null;
+    const name = place?.facility || s.customer || "A customer";
+    const amount = open?.amount ?? s.monthly ?? 0;
+    const parts = [
+      `$${Number(amount).toFixed(2)}`,
+      overdue > 0 ? `${overdue} day${overdue === 1 ? "" : "s"} overdue` : s.status === "incomplete" ? "invoice not paid yet" : "payment failed",
+      lastNudge[s.id]?.at ? `last nudged ${shortDay(lastNudge[s.id].at)}` : "not nudged yet",
+    ];
+    out.push({
+      kind: "payment",
+      refId: s.id,
+      tenantId: s.tenantId ? String(s.tenantId) : "",
+      title: `Payment owed: ${name}`,
+      detail: parts.join(" · "),
+      overdue,
+      failed: s.status === "past_due" || s.status === "unpaid",
+    });
+  }
+  return out.sort((a, b) => Number(b.failed) - Number(a.failed) || b.overdue - a.overdue);
+}
+
+module.exports = { paymentTodos, billing, paymentTiming, cashSummary, invoiceSub, MONTHS, wiserShifts, customerId, money, parseExpenseSheet, sheetCsvUrl, costFor, incomeByMonth, monthlyValue, subscriptionSummary, profitAndLoss, keyOfDate };

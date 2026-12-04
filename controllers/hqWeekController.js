@@ -70,9 +70,28 @@ async function groupTodosFor(ctx) {
     const paid = new Set(ws.filter((w) => w.paid).map((w) => String(w.tenantId)));
     const inside = plan.championBuildings(ctx.acts, ctx.plays);
     const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
+    // Kept for the referral asks: real workspaces only (tests, reviewers and demos left out).
+    ctx.workspaces = ws.filter((w) => !fake.has(String(w.tenantId)));
     return require("../utils/hq/groups").groupTodos({ facilities: ctx.facilities, contacts: ctx.contacts, paid, inside, fake, now: ctx.now, weekEnd: new Date(ctx.week.end) });
   } catch {
     return [];
+  }
+}
+
+/**
+ * Department heads at buildings using WiserShifts who are due a referral
+ * ask, with the referral play (its scripts, and the id to log the ask on).
+ * Never fails the page.
+ */
+async function referralTodos(ctx) {
+  try {
+    const { referralAsks, GAP_DAYS, REFERRAL_KEY } = require("../utils/hq/referralAsks");
+    const play = await HqPlaybookPlay.findOne({ seedKey: REFERRAL_KEY }).select("_id title steps scripts").lean();
+    const asks = play ? await HqActivity.find({ playId: play._id, at: { $gte: new Date(ctx.now - GAP_DAYS * 86400000) } }).select("contactId facilityId at").lean() : [];
+    const list = referralAsks({ facilities: ctx.facilities, contacts: ctx.contacts, workspaces: ctx.workspaces || [], asks, now: ctx.now });
+    return { playId: play ? String(play._id) : null, title: play?.title || "", steps: play?.steps || [], scripts: play?.scripts || [], list };
+  } catch {
+    return { playId: null, list: [] };
   }
 }
 
@@ -308,10 +327,15 @@ exports.getWeek = async (req, res, next) => {
     if (fill(doc, ctx, "facebook") + fill(doc, ctx, "followups") + fill(doc, ctx, "people")) await doc.save();
     // Government contract deadlines (questions and responses due soon), worked out fresh each time.
     const zone = require("../utils/hq/weeks").zone();
-    const [gov, success] = await Promise.all([require("./hqGovController").deadlines(ctx.now, zone), require("./hqSuccessController").todos(ctx.now, zone)]);
+    const [gov, success, payments, referrals] = await Promise.all([
+      require("./hqGovController").deadlines(ctx.now, zone),
+      require("./hqSuccessController").todos(ctx.now, zone),
+      require("./hqMoneyController").todos(ctx.now),
+      referralTodos(ctx),
+    ]);
     const companies = require("../utils/hq/companies").companyTodos(ctx.facilities, { now: ctx.now, weekEnd: new Date(ctx.week.end) });
     const groups = ctx.groupList || [];
-    res.json({ ...(await view(doc, ctx)), gov, success, companies, groups });
+    res.json({ ...(await view(doc, ctx)), gov, success, payments, referrals, companies, groups });
   } catch (err) {
     next(err);
   }
@@ -582,6 +606,25 @@ exports.setOutcome = async (req, res, next) => {
     await HqActivity.updateOne({ _id: t.activityId }, { $set: set });
     if (t.isModified?.("prevLeft") || outcome === "left" || was.outcome === "left") await doc.save();
     res.json(await view(doc, await context(new Date())));
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** GET /hq/pipeline : every building we're working, by how far it's got (see utils/hq/pipeline). */
+exports.getPipeline = async (req, res, next) => {
+  try {
+    const now = new Date();
+    const all = await HqFacility.find({}).select("name accountType group city state nextDate nextStep tenantId test").lean();
+    const facilities = all.filter((f) => !f.test);
+    const ids = facilities.map((f) => f._id);
+    const acts = await HqActivity.find({ facilityId: { $in: ids }, at: { $gte: new Date(now - 365 * 86400000) } }).select("facilityId kind outcome at").lean();
+    const tenantIds = facilities.filter((f) => f.tenantId).map((f) => f.tenantId);
+    const fake = new Set(((await require("../utils/hq/workspaceTags").taggedIds()) || []).map(String));
+    const ws = tenantIds.length ? (await require("../utils/hq/productSignals").loadWorkspaces({ tenantIds, now })).filter((w) => !fake.has(String(w.tenantId))) : [];
+    // A building whose workspace is a test isn't in the pipeline either.
+    const real = facilities.filter((f) => !f.tenantId || !fake.has(String(f.tenantId)));
+    res.json(require("../utils/hq/pipeline").pipeline({ facilities: real, acts, workspaces: ws, now }));
   } catch (err) {
     next(err);
   }

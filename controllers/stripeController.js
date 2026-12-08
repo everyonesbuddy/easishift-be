@@ -14,6 +14,7 @@
 const Stripe = require("stripe");
 const Tenant = require("../models/tenantModel");
 const referrals = require("../utils/referrals");
+const { handleGroupEvent } = require("../utils/groupBilling");
 const {
   PLANS,
   PAID_PLAN_KEYS,
@@ -527,6 +528,9 @@ exports.handleWebhook = async (req, res) => {
 
   try {
     const type = event.type;
+
+    // Group subscriptions (one invoice for several buildings) are handled apart.
+    if (await handleGroupEvent(type, event.data.object)) return res.json({ received: true });
 
     if (type === "checkout.session.completed") {
       const session = event.data.object;

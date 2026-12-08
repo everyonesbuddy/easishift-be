@@ -1,9 +1,7 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/userModel");
-const {
-  getEffectivePermissions,
-  getUserRoles,
-} = require("../config/authorization");
+const { accessTo } = require("../utils/groupAccess");
+const { getEffectivePermissions } = require("../config/authorization");
 
 module.exports = async (req, res, next) => {
   try {
@@ -28,8 +26,14 @@ module.exports = async (req, res, next) => {
     if (!req.user || !req.user.loginEnabled || req.user.status === "archived")
       return res.status(401).json({ message: "Invalid authentication" });
 
-    req.user.roles = getUserRoles(req.user);
+    // Roles in the building this session is open on: the account's own roles
+    // in its home building, plus what a group role gives in any building of
+    // the group (see config/groups.js). Not saved: this is per request.
+    const access = await accessTo(req.user, req.tenantId);
+    if (!access) return res.status(401).json({ message: "Invalid authentication" });
+    req.user.roles = access.roles;
     req.user.permissions = getEffectivePermissions(req.user);
+    req.groupMember = access.member;
 
     next();
   } catch (err) {

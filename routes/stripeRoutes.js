@@ -20,7 +20,13 @@ router.post(
   handleWebhook,
 );
 
-const billing = [auth, tenant, requirePermission("billing.manage")];
+// A building on its group's invoice is billed from the group overview.
+const notGroupBilled = (req, res, next) =>
+  req.tenant?.billedByGroup
+    ? res.status(409).json({ message: "This community is on your group's invoice. Manage billing from the group overview.", errorCode: "BILLED_BY_GROUP" })
+    : next();
+
+const billing = [auth, tenant, requirePermission("billing.manage"), notGroupBilled];
 
 router.get("/plans", auth, tenant, requirePermission("billing.view"), getPlans);
 router.post("/create-checkout-session", ...billing, createCheckoutSession);

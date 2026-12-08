@@ -12,6 +12,8 @@ router.post(
   auth,
   tenant,
   requirePermission("billing.manage"),
+  (req, res, next) =>
+    req.tenant?.billedByGroup ? res.status(409).json({ message: "This community is on your group's invoice.", errorCode: "BILLED_BY_GROUP" }) : next(),
   startTrial,
 );
 

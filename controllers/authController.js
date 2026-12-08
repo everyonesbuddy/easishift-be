@@ -6,6 +6,8 @@ const bcrypt = require("bcryptjs");
 const { DateTime } = require("luxon");
 const User = require("../models/userModel");
 const Tenant = require("../models/tenantModel");
+const Group = require("../models/groupModel");
+const GroupMember = require("../models/groupMemberModel");
 const { cleanCode } = require("../utils/referrals");
 const FacilityPreferences = require("../models/facilityPreferencesModel");
 const { sendEmail } = require("../utils/sendEmail");
@@ -28,6 +30,7 @@ const {
   inPostTrialGrace,
 } = require("../config/plans");
 const { getUsage } = require("../utils/planLimits");
+const { landingTenantId } = require("../utils/groupAccess");
 const {
   hashToken,
   issuePasswordLink,
@@ -178,6 +181,13 @@ exports.registerTenant = async (req, res, next) => {
       });
     }
 
+    // "How many communities do you run?" 2 or more starts a group with this
+    // community as its first and the person signing up as group owner.
+    const communities = Number.isInteger(Number(body.communities)) && Number(body.communities) >= 1
+      ? Math.min(500, Number(body.communities))
+      : null;
+    const groupName = communities && communities > 1 ? short(body.groupName, 120) || facilityName : null;
+
     const tenant = await Tenant.create({
       name: facilityName,
       email,
@@ -189,6 +199,7 @@ exports.registerTenant = async (req, res, next) => {
       heardAbout: HEARD_ABOUT.includes(body.heardAbout) ? body.heardAbout : null,
       heardAboutOther: short(body.heardAboutOther, 120) || null,
       signupSource: cleanSignupSource(body.signupSource),
+      signupCommunities: communities,
       // A partner's code (typed, or from ?code= in their link); applied at checkout.
       referralCode: cleanCode(body.referralCode),
     });
@@ -228,6 +239,19 @@ exports.registerTenant = async (req, res, next) => {
       throw err;
     }
 
+    // A group from the start (best-effort: the community works either way).
+    let groupId = null;
+    if (groupName) {
+      try {
+        const group = await Group.create({ name: groupName, createdBy: owner._id });
+        await GroupMember.create({ groupId: group._id, userId: owner._id, role: "group_owner" });
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { groupId: group._id } });
+        groupId = group._id;
+      } catch (err) {
+        console.error("Signup: creating the group failed:", err?.message || err);
+      }
+    }
+
     // Welcome email (best-effort)
     try {
       const appUrl = String(process.env.FRONTEND_URL || "").replace(/\/+$/, "");
@@ -262,6 +286,7 @@ exports.registerTenant = async (req, res, next) => {
       },
       plan: describePlan(planKey),
       trialAvailable: trialAvailable(tenant),
+      groupId,
     }, 201);
   } catch (err) {
     next(err);
@@ -292,12 +317,15 @@ exports.loginStaff = async (req, res, next) => {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return res.status(401).json({ message: "Invalid credentials" });
 
-    const tenant = await Tenant.findById(user.tenantId)
+    // Usually their own building; a group-level account may land elsewhere.
+    const tenantId = await landingTenantId(user);
+    if (!tenantId) return res.status(401).json({ message: "Invalid credentials" });
+    const tenant = await Tenant.findById(tenantId)
       .select(BRANDING_SELECT)
       .lean();
 
     const roles = getUserRoles(user);
-    const token = signToken(user._id, roles, user.tenantId);
+    const token = signToken(user._id, roles, tenantId);
     user.passwordHash = undefined;
     markSeen(user);
     sendTokenResponse(res, token, {
@@ -548,7 +576,11 @@ exports.getMe = async (req, res, next) => {
         name: tenant.name,
         facilityType: tenant.facilityType,
         setupCompletedAt: tenant.setupCompletedAt,
+        groupId: tenant.groupId || null,
+        billedByGroup: Boolean(tenant.billedByGroup),
       },
+      // Set when this person has a group role (COO, regional, ...).
+      groupRole: req.groupMember?.role || null,
       plan: describePlan(getEffectivePlanKey(tenant)),
       paidPlan: tenant.plan,
       subscriptionStatus: tenant.subscriptionStatus,
@@ -647,3 +679,8 @@ exports.checkReferralCode = async (req, res, next) => {
     next(err);
   }
 };
+
+// For opening another building of the same group (controllers/groupController.js).
+exports.signToken = signToken;
+exports.sendTokenResponse = sendTokenResponse;
+exports.getUserResponse = getUserResponse;

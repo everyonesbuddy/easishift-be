@@ -60,6 +60,7 @@ const findMember = (req, id = req.params.id) => {
     _id: id,
     tenantId: req.tenantId,
     loginEnabled: true,
+    groupOnly: { $ne: true }, // group people are managed under Group people
   }).select("+passwordHash");
 };
 
@@ -90,6 +91,7 @@ exports.listMembers = async (req, res, next) => {
     const members = await User.find({
       tenantId: req.tenantId,
       loginEnabled: true,
+      groupOnly: { $ne: true },
     })
       .select("+passwordHash")
       .sort({ createdAt: 1 });

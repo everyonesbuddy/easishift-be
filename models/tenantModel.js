@@ -62,6 +62,22 @@ const tenantSchema = new mongoose.Schema(
     },
 
     /**
+     * GROUP
+     * The group (company) this building belongs to, if any. billedByGroup:
+     * the plan fields below are copied from the group's subscription.
+     */
+    groupId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Group",
+      default: null,
+      index: true,
+    },
+    billedByGroup: {
+      type: Boolean,
+      default: false,
+    },
+
+    /**
      * TERMS AND CONDITIONS
      * Captures whether tenant accepted terms and which version.
      */
@@ -192,6 +208,8 @@ const tenantSchema = new mongoose.Schema(
       default: null,
     },
     heardAbout: { type: String, trim: true, default: null },
+    // "How many communities do you run?" at signup (1 = one; 2+ starts a group).
+    signupCommunities: { type: Number, min: 1, max: 500, default: null },
     heardAboutOther: { type: String, trim: true, maxlength: 120, default: null },
     signupSource: { type: Object, default: null },
     // A referral partner's code (HQ → Partners), e.g. "SAFEHANDS": typed or

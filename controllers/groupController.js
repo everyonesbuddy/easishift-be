@@ -303,10 +303,14 @@ exports.renameBuilding = async (req, res, next) => {
     // A new plan: the invoice follows right away (prorated), and so do the community's limits.
     let billing = null;
     if (set.groupPlan && set.groupPlan !== before.groupPlan) {
-      billing = await groupBilling.syncGroupBilling(m.groupId).catch((err) => {
+      try {
+        billing = await groupBilling.syncGroupBilling(m.groupId);
+      } catch (err) {
+        // The invoice couldn't follow: put the plan back so what they pay and what they get match.
         console.error(`Group ${m.groupId}: plan change sync failed:`, err?.message || err);
-        return { synced: false, error: true };
-      });
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { groupPlan: before.groupPlan ?? null } });
+        return fail(res, 502, "Couldn't update the group's invoice, so the plan wasn't changed. Try again in a minute.");
+      }
     }
     res.json({ building: { _id: tenant._id, name: tenant.name, plan: tenant.groupPlan, estimatedStaff: tenant.estimatedStaff ?? null }, billing });
   } catch (err) {

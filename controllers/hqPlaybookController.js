@@ -244,7 +244,7 @@ async function migrateV33() {
  * Version 34: groups first. A calls campaign for group leaders (COO, VP of
  * operations, regional, owner) leads the week; the building calls campaign
  * goes to 24 a week; cold email to group leaders is back with group copy;
- * Facebook stops; LinkedIn and the newsletter speak to leadership. The
+ * Facebook groups stop; LinkedIn, the newsletter and the Facebook page speak to leadership. The
  * overview and the group-leader buyer are rewritten for the new direction.
  */
 async function migrateV34() {
@@ -273,6 +273,7 @@ async function migrateV34() {
     if (v34.PAUSE.includes(p.seedKey) && p.active !== false) set.active = false;
     if (p.seedKey === "linkedin-posts") set.audience = ["operator", "director"];
     if (p.seedKey === "newsletter") set.audience = ["operator", "director"];
+    if (p.seedKey === "facebook-page") set.audience = ["operator", "director"];
     if (Object.keys(set).length) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
   }
   const meta = await HqSync.findOne({ key: "playbook" }).lean();

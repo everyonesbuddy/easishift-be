@@ -9,7 +9,8 @@
  * - The building calls campaign keeps going, smaller, and works buildings
  *   that belong to groups of the right size first (a way in from below).
  * - Cold email to group leaders is back on, with group copy.
- * - Facebook stops. LinkedIn and the newsletter speak to leadership.
+ * - Facebook groups stop. LinkedIn, the newsletter and the Facebook page
+ *   speak to leadership.
  * Direct, like version 33: who you are, why you're calling, one question.
  */
 const WHAT = "scheduling and labor software for senior living groups";
@@ -124,6 +125,7 @@ const BUILDING_CALLS = {
   volume: "24 calls a week, buildings in groups of 3 to 20 first.",
 };
 
-const PAUSE = ["facebook-groups", "facebook-page"];
+// Facebook groups stop; the Facebook page keeps posting (aimed at leadership).
+const PAUSE = ["facebook-groups"];
 
 module.exports = { GROUP_PLAY, OPERATOR_EMAILS, OPERATOR_BUYER, OVERVIEW, BUILDING_CALLS, PAUSE };

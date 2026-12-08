@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 34;
+const SEED_VERSION = 35;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -122,6 +122,7 @@ async function runSeed() {
   if (version < 32) await migrateV32();
   if (version < 33) await migrateV33();
   if (version < 34) await migrateV34();
+  if (version < 35) await migrateV35();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -238,6 +239,18 @@ async function migrateV33() {
     if (p.seedKey === "calls-front-desk" && JSON.stringify(p.steps) === JSON.stringify(v26.STEPS)) set.steps = v33.CALL_STEPS;
     await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
   }
+}
+
+/**
+ * Version 35: the Facebook page keeps posting, aimed at leadership (version
+ * 34 paused it with Facebook groups). Only turns it back on if version 34 was
+ * what turned it off, i.e. it's still off; groups stay off.
+ */
+async function migrateV35() {
+  await HqPlaybookPlay.updateOne(
+    { seedKey: "facebook-page" },
+    { $set: { active: true, audience: ["operator", "director"] } },
+  );
 }
 
 /**

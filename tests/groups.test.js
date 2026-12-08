@@ -204,3 +204,14 @@ test("copying setup takes roles and shifts, never the time zone or time clock", 
   const out = pick({ roleFamilies: ["cna"], facilityTimezone: "America/Denver", weekStartsOn: 1 }, PREF_FIELDS);
   assert.deepEqual(out, { roleFamilies: ["cna"], weekStartsOn: 1 });
 });
+
+test("group checkout: pay for the communities you run, card trial once", () => {
+  const { groupTrialDays, communitiesToBill } = require("../utils/groupBilling");
+  assert.equal(communitiesToBill(6, 1), 6, "signed up with 6, one set up so far");
+  assert.equal(communitiesToBill(2, 4), 4, "never fewer than the group has");
+  assert.equal(communitiesToBill(undefined, 3), 3);
+  assert.equal(groupTrialDays({ billing: {} }, [{}], "month"), 7);
+  assert.equal(groupTrialDays({ billing: {} }, [{}], "year"), 30);
+  assert.equal(groupTrialDays({ billing: { trialUsedAt: new Date() } }, [], "month"), 0);
+  assert.equal(groupTrialDays({ billing: {} }, [{ stripeSubscriptionId: "sub_1" }], "month"), 0, "a community already paid through Stripe");
+});

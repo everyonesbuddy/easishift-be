@@ -55,7 +55,16 @@ const requireManager = (req, res) => {
   return m;
 };
 
-const billingView = (group, count) => ({
+const billingView = (group, count, trialInfo = []) => {
+  const planned = Math.max(count, Number(group.plannedCommunities) || 0, Number(group.billing?.quantity) || 0);
+  return billingViewFor(group, count, planned, trialInfo);
+};
+const billingViewFor = (group, count, planned, trialInfo) => ({
+  // Communities set up now, and the number to price by default (what they said they run).
+  communities: count,
+  plannedCommunities: planned,
+  // Card trial on the first group checkout, by interval (0 = none).
+  trialDays: { month: groupBilling.groupTrialDays(group, trialInfo, "month"), year: groupBilling.groupTrialDays(group, trialInfo, "year") },
   plan: group.billing?.plan || null,
   interval: group.billing?.interval || null,
   status: group.billing?.status || "inactive",
@@ -64,8 +73,8 @@ const billingView = (group, count) => ({
   // What each plan would cost for this many buildings.
   quotes: PAID_PLAN_KEYS.map((plan) => ({
     plan,
-    month: groupPrice({ plan, interval: "month", buildings: count }),
-    year: groupPrice({ plan, interval: "year", buildings: count }),
+    month: groupPrice({ plan, interval: "month", buildings: planned }),
+    year: groupPrice({ plan, interval: "year", buildings: planned }),
   })),
   tiers: VOLUME_TIERS,
 });
@@ -131,7 +140,9 @@ exports.getMine = async (req, res, next) => {
       })),
       totalBuildings: all,
       currentTenantId: req.tenantId,
-      billing: canManageGroup(m) ? billingView(group, all) : null,
+      billing: canManageGroup(m)
+        ? billingView(group, all, await Tenant.find({ groupId: m.groupId }).select("cardTrialUsedAt stripeSubscriptionId").lean())
+        : null,
     });
   } catch (err) {
     next(err);
@@ -649,6 +660,7 @@ exports.billingCheckout = async (req, res, next) => {
       plan: req.body?.plan,
       interval: req.body?.interval || "month",
       email: req.user.email,
+      communities: req.body?.communities,
     });
     res.json(out);
   } catch (err) {

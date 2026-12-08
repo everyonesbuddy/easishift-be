@@ -35,3 +35,24 @@ test("building calls work buildings in right-size groups first", () => {
   const out = peopleFor({ channel: "calls", audience: ["scheduler"], active: true, weeklyTarget: 24 }, { facilities, contacts: [] });
   assert.deepEqual(out.map((t) => t.title), ["Riverstone Oak Hill", "Mega Care North", "Sunny Acres"]);
 });
+
+test("playbook v35: the Facebook page is back on, for leadership; groups stay off", async () => {
+  const HqSync = require("../models/hqSyncModel");
+  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
+  const orig = { syncFind: HqSync.findOne, syncUpdate: HqSync.updateOne, find: HqPlaybookPlay.find, update: HqPlaybookPlay.updateOne };
+  const q = (v) => ({ lean: async () => v, select() { return this; } });
+  const updates = [];
+  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 34 } } : null);
+  HqSync.updateOne = async () => ({});
+  HqPlaybookPlay.find = () => q([]);
+  HqPlaybookPlay.updateOne = async (f, u) => updates.push([f, u]);
+  try {
+    await require("../controllers/hqPlaybookController").ensureSeeded();
+  } finally {
+    Object.assign(HqSync, { findOne: orig.syncFind, updateOne: orig.syncUpdate });
+    Object.assign(HqPlaybookPlay, { find: orig.find, updateOne: orig.update });
+  }
+  const page = updates.find(([f]) => f.seedKey === "facebook-page");
+  assert.deepEqual(page[1].$set, { active: true, audience: ["operator", "director"] });
+  assert.ok(!updates.some(([f]) => f.seedKey === "facebook-groups"));
+});

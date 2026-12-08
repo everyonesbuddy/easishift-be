@@ -124,6 +124,7 @@ const BUILDING_CALLS = {
   volume: "24 calls a week, buildings in groups of 3 to 20 first.",
 };
 
+// Version 35 turns the Facebook page back on (aimed at leadership).
 const PAUSE = ["facebook-groups", "facebook-page"];
 
 module.exports = { GROUP_PLAY, OPERATOR_EMAILS, OPERATOR_BUYER, OVERVIEW, BUILDING_CALLS, PAUSE };

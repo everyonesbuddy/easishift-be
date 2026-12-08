@@ -70,6 +70,7 @@ const ROUTES = [
   ["post", "/groups/report/send", "Groups", "Send the Monday group email now, to me"],
   ["post", "/groups/buildings", "Groups", "Add a new community to the group (starts empty and goes through setup; on the group invoice if the group pays)", { body: { name: "Oak Hill", facilityType: "skilled_nursing", timezone: "America/New_York" } }],
   ["patch", "/groups/buildings/{id}", "Groups", "Rename a community of the group", { body: { name: "Oak Hill Health & Rehab" } }],
+  ["post", "/groups/buildings/{id}/invite", "Groups", "Invite a community's own leader from the group page (role: administrator (default) | scheduler | viewer). They sign in to that community only and can invite its team and add its staff. Admins and schedulers use one of its scheduler seats", { body: { name: "Jordan Lee", email: "jordan@example.com", role: "administrator" } }],
   ["get", "/groups/members", "Groups", "Group people (owner, admins, regionals, viewers) and the communities each covers"],
   ["post", "/groups/members", "Groups", "Add someone at the group level (role: group_admin | regional | group_viewer; tenantIds limits a regional or viewer to some communities, empty = all). New people get an email to set their password", { body: { name: "Dana Ortiz", email: "dana@example.com", role: "regional", title: "Regional Director", tenantIds: ["665f1c2e9b1e8a0012345678"] } }],
   ["patch", "/groups/members/{id}", "Groups", "Change a group person's role, title or communities", { body: { role: "group_viewer", tenantIds: [] } }],

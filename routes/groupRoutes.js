@@ -16,6 +16,7 @@ router.get("/overview", g.getOverview);
 router.post("/report/send", g.sendReportNow);
 router.post("/buildings", g.addBuilding);
 router.patch("/buildings/:id", g.renameBuilding);
+router.post("/buildings/:id/invite", g.inviteToBuilding);
 router.get("/members", g.listMembers);
 router.post("/members", g.addMember);
 router.patch("/members/:id", g.updateMember);

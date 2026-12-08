@@ -21,7 +21,8 @@ const FacilityPreferences = require("../models/facilityPreferencesModel");
 const { GROUP_ROLES, GROUP_ROLE_KEYS, canManageGroup, groupPrice, VOLUME_TIERS } = require("../config/groups");
 const { hasPermission } = require("../config/authorization");
 const { FACILITY_TYPES } = require("../config/facilityPresets");
-const { PAID_PLAN_KEYS } = require("../config/plans");
+const { PAID_PLAN_KEYS, getPlan, getEffectivePlanKey } = require("../config/plans");
+const { assertLimit } = require("../utils/planLimits");
 const { accessTo, buildingsOf } = require("../utils/groupAccess");
 const { loadGroupOverview, sendGroupReport } = require("../utils/groupReport");
 const groupBilling = require("../utils/groupBilling");
@@ -69,6 +70,30 @@ const billingView = (group, count) => ({
   tiers: VOLUME_TIERS,
 });
 
+const LEADER_ROLES = ["owner", "administrator"];
+const roleOf = (u) => (u.roles?.length ? u.roles : [u.role]).find((r) => LEADER_ROLES.includes(r)) || null;
+
+/** Each community's own owner/administrators (not group people), by community. */
+async function leadersOf(tenantIds) {
+  const users = await User.find({
+    tenantId: { $in: tenantIds },
+    loginEnabled: true,
+    groupOnly: { $ne: true },
+    status: { $ne: "archived" },
+    $or: [{ roles: { $in: LEADER_ROLES } }, { role: { $in: LEADER_ROLES } }],
+  })
+    .select("tenantId name email roles role +passwordHash")
+    .sort({ createdAt: 1 })
+    .lean();
+  const out = new Map();
+  for (const u of users) {
+    const key = String(u.tenantId);
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push({ _id: u._id, name: u.name, email: u.email, role: roleOf(u), invitePending: !u.passwordHash });
+  }
+  return out;
+}
+
 /**
  * GET /groups/me
  * The group, my role, and the buildings I can open. For a building that
@@ -90,13 +115,20 @@ exports.getMine = async (req, res, next) => {
       buildingsOf(m),
       Tenant.countDocuments({ groupId: m.groupId }),
     ]);
+    const leaders = await leadersOf(buildings.map((b) => b._id));
     res.json({
       group: { _id: group._id, name: group.name, mondayReport: group.mondayReport?.enabled !== false },
       role: m.role,
       roleLabel: GROUP_ROLES[m.role]?.label || m.role,
       title: m.title || "",
       canManage: canManageGroup(m),
-      buildings: buildings.map((b) => ({ _id: b._id, name: b.name, facilityType: b.facilityType, setupDone: Boolean(b.setupCompletedAt) })),
+      buildings: buildings.map((b) => ({
+        _id: b._id,
+        name: b.name,
+        facilityType: b.facilityType,
+        setupDone: Boolean(b.setupCompletedAt),
+        leaders: leaders.get(String(b._id)) || [],
+      })),
       totalBuildings: all,
       currentTenantId: req.tenantId,
       billing: canManageGroup(m) ? billingView(group, all) : null,
@@ -233,6 +265,67 @@ exports.renameBuilding = async (req, res, next) => {
     if (!tenant) return fail(res, 404, "Community not found");
     res.json({ building: { _id: tenant._id, name: tenant.name } });
   } catch (err) {
+    next(err);
+  }
+};
+
+const COMMUNITY_ROLES = ["administrator", "scheduler", "viewer"];
+const COMMUNITY_ROLE_LABEL = { administrator: "an administrator", scheduler: "a scheduler", viewer: "a viewer" };
+
+/**
+ * POST /groups/buildings/:id/invite { name, email, role? }
+ * Invites a community's own leader (an Executive Director as administrator,
+ * by default) from the group page, without switching to that community.
+ * They sign in to that community only and can invite its schedulers and
+ * viewers and add its staff themselves.
+ */
+exports.inviteToBuilding = async (req, res, next) => {
+  try {
+    const m = requireManager(req, res);
+    if (!m) return;
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, "Community not found");
+    const tenant = await Tenant.findOne({ _id: req.params.id, groupId: m.groupId });
+    if (!tenant) return fail(res, 404, "Community not found");
+    const name = clean(req.body?.name, 80);
+    const email = clean(req.body?.email, 200).toLowerCase();
+    const role = String(req.body?.role || "administrator").toLowerCase();
+    if (!name || !isEmail(email)) return fail(res, 400, "Name and a valid email are required");
+    if (!COMMUNITY_ROLES.includes(role)) return fail(res, 400, "role must be administrator, scheduler or viewer");
+
+    const existing = await User.findOne({ email, loginEnabled: true }).select("tenantId").lean();
+    if (existing) {
+      return fail(
+        res,
+        409,
+        String(existing.tenantId) === String(tenant._id)
+          ? `This person is already on ${tenant.name}'s team`
+          : "This email already has a WiserShifts account (one community per login). Use a different email, or add them under Group people.",
+        "EMAIL_IN_USE",
+      );
+    }
+    // Admins and schedulers take one of the community's scheduler seats; viewers are free.
+    if (role !== "viewer") {
+      await assertLimit({ tenantId: tenant._id, plan: getPlan(getEffectivePlanKey(tenant)) }, "schedulers");
+    }
+
+    const member = await User.create({ tenantId: tenant._id, name, email, loginEnabled: true, role, roles: [role], status: "active" });
+    let inviteSent = false;
+    try {
+      const link = await createPasswordSetupLink(req, member);
+      const inviter = req.user.name || "Your team";
+      const html = `<p>Hi ${escapeHtml(name)},</p>
+        <p>${escapeHtml(inviter)} invited you to <strong>${escapeHtml(tenant.name)}</strong> on WiserShifts as ${COMMUNITY_ROLE_LABEL[role]}.</p>
+        ${role === "administrator" ? "<p>You'll run this community's schedule: add your staff, invite your schedulers, and publish the week.</p>" : ""}
+        <p>Set your password to get started (${getPasswordSetupValidityText()}):</p>
+        <p><a href="${link}">${link}</a></p>`;
+      const r = await sendEmail(email, `${inviter} invited you to ${tenant.name}`, html, null, { tenantId: tenant._id });
+      inviteSent = Boolean(r?.success);
+    } catch (err) {
+      console.error("Community invite email failed:", err?.message || err);
+    }
+    res.status(201).json({ _id: member._id, name, email, role, tenantId: tenant._id, invitePending: true, inviteSent });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ message: err.message, errorCode: err.errorCode, details: err.details });
     next(err);
   }
 };

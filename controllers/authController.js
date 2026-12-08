@@ -243,7 +243,7 @@ exports.registerTenant = async (req, res, next) => {
     let groupId = null;
     if (groupName) {
       try {
-        const group = await Group.create({ name: groupName, createdBy: owner._id });
+        const group = await Group.create({ name: groupName, createdBy: owner._id, plannedCommunities: communities });
         await GroupMember.create({ groupId: group._id, userId: owner._id, role: "group_owner" });
         await Tenant.updateOne({ _id: tenant._id }, { $set: { groupId: group._id } });
         groupId = group._id;

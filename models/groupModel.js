@@ -15,6 +15,8 @@ const groupSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    // How many communities they said they run (signup); the default number to pay for.
+    plannedCommunities: { type: Number, min: 1, max: 500, default: null },
     billing: {
       plan: { type: String, enum: ["starter", "growth", "premium", null], default: null },
       interval: { type: String, enum: ["month", "year", null], default: null },
@@ -27,8 +29,11 @@ const groupSchema = new mongoose.Schema(
       stripeCustomerId: { type: String, default: null },
       stripeSubscriptionId: { type: String, default: null, index: true },
       stripePriceId: { type: String, default: null },
-      // Buildings on the subscription the last time it was synced.
+      // Communities paid for: chosen at checkout (at least the number in the
+      // group) and raised automatically when more are added.
       quantity: { type: Number, default: 0 },
+      // The first checkout gets the card trial once (like a single community).
+      trialUsedAt: { type: Date, default: null },
     },
     // Monday group email (to group owners and admins).
     mondayReport: {

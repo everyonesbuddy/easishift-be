@@ -11,7 +11,7 @@
 
 const ROUTES = [
   // ── Auth (accounts: owner / schedulers / viewers) ─────────────────────────
-  ["post", "/auth/signup", "Auth", "Create a workspace (Free) and its owner", { auth: "none", body: { name: "Maria Okafor", facilityName: "Sunrise Care", email: "maria@example.com", password: "at-least-8", timezone: "America/New_York", termsAccepted: true, signupRole: "scheduler", heardAbout: "linkedin", referralCode: "SAFEHANDS", signupSource: { utm_source: "linkedin", landingPage: "/for/schedulers", referrer: "https://www.linkedin.com/" } } }],
+  ["post", "/auth/signup", "Auth", "Create a workspace (Free) and its owner. communities: how many they run; 2 or more also starts a group (groupName) with this community first and them as group owner", { auth: "none", body: { name: "Maria Okafor", facilityName: "Sunrise Care", communities: 4, groupName: "Sunrise Senior Living", email: "maria@example.com", password: "at-least-8", timezone: "America/New_York", termsAccepted: true, signupRole: "scheduler", heardAbout: "linkedin", referralCode: "SAFEHANDS", signupSource: { utm_source: "linkedin", landingPage: "/for/schedulers", referrer: "https://www.linkedin.com/" } } }],
   ["post", "/auth/login", "Auth", "Log in (accounts only; staff use their link)", { auth: "none", body: { email: "maria@example.com", password: "..." } }],
   ["post", "/auth/signup/tenant", "Auth", "Old signup path (same as /auth/signup; also accepts the old body)", { auth: "none" }],
   ["get", "/auth/referral-code/{code}", "Auth", "Is this a referral partner's code? Returns the partner's business name and the offer, for the signup form", { auth: "none" }],

@@ -10,7 +10,7 @@
  *                              sees labor costs; no billing or settings)
  *   group_viewer             → viewer
  */
-const { PLAN_PRICES, PAID_PLAN_KEYS } = require("./plans");
+const { PLAN_PRICES, PAID_PLAN_KEYS, PLANS } = require("./plans");
 
 const GROUP_ROLES = Object.freeze({
   group_owner: { label: "Group owner", building: "administrator", manage: true, allBuildings: true },
@@ -80,7 +80,44 @@ const groupPrice = ({ plan, interval = "month", buildings }) => {
   return { plan, interval, buildings: count, listEach: list, each, off, total: each * count };
 };
 
+/**
+ * The plan a community needs for its staff: the smallest whose staff limit
+ * fits (Starter 50, Growth 100, Premium 150). Over 150 is still Premium here;
+ * bigger than that is an Enterprise conversation.
+ */
+const suggestPlan = (staff) => {
+  const n = Math.max(0, Number(staff) || 0);
+  return PAID_PLAN_KEYS.find((k) => n <= PLANS[k].staff) || PAID_PLAN_KEYS[PAID_PLAN_KEYS.length - 1];
+};
+
+/** The plan a community is on in its group: chosen, else suggested from its staff (real or estimated). */
+const communityPlan = (b = {}) =>
+  PAID_PLAN_KEYS.includes(b.groupPlan) ? b.groupPlan : suggestPlan(Math.max(Number(b.activeStaff) || 0, Number(b.estimatedStaff) || 0));
+
+/**
+ * What a group pays when each community is on its own plan: one line per
+ * plan (quantity = communities on it), each at the plan's price less the
+ * volume discount for the group's total number of communities. Cents.
+ */
+const priceGroupPlans = ({ plans = [], interval = "month" }) => {
+  const valid = plans.filter((p) => PAID_PLAN_KEYS.includes(p));
+  const count = valid.length;
+  const off = volumeDiscount(count);
+  const lines = PAID_PLAN_KEYS.map((plan) => {
+    const quantity = valid.filter((p) => p === plan).length;
+    const listEach = PLAN_PRICES[plan][interval];
+    const each = Math.round((listEach * (1 - off)) / 100) * 100;
+    return { plan, quantity, listEach, each, amount: each * quantity };
+  }).filter((l) => l.quantity > 0);
+  const total = lines.reduce((a, l) => a + l.amount, 0);
+  const listTotal = lines.reduce((a, l) => a + l.listEach * l.quantity, 0);
+  return { interval, communities: count, off, lines, total, saved: listTotal - total };
+};
+
 module.exports = {
+  suggestPlan,
+  communityPlan,
+  priceGroupPlans,
   GROUP_ROLES,
   GROUP_ROLE_KEYS,
   VOLUME_TIERS,

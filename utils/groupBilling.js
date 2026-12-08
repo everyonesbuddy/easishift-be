@@ -1,42 +1,52 @@
 /**
- * One invoice per group: a single Stripe subscription priced per building
- * (config/groups.js groupPrice: the plan's price less a volume discount,
- * times the number of buildings). The plan is copied onto every building so
- * limits and features keep working per building.
+ * One invoice per group, each community on its own plan.
+ *
+ * The group has one Stripe subscription with a line per plan (Starter × 2,
+ * Growth × 3, Premium × 1). Every line is priced at the plan's price less
+ * the volume discount for the group's total number of communities
+ * (config/groups.js priceGroupPlans). Each community's plan is
+ * Tenant.groupPlan (suggested from its staff when it's added); it's copied
+ * onto the community as its plan, so its own limits and features work
+ * exactly like a single facility's: a community on Starter is limited to
+ * 50 staff and gets the usual prompts, which point to the group owner.
+ *
+ * Communities that already pay on their own are left alone.
  */
 const Stripe = require("stripe");
 const Group = require("../models/groupModel");
 const Tenant = require("../models/tenantModel");
+const User = require("../models/userModel");
 const { PLANS, PAID_PLAN_KEYS, PAID_STATUSES, CHECKOUT_TRIAL_DAYS } = require("../config/plans");
-const { groupPrice } = require("../config/groups");
+const { communityPlan, priceGroupPlans } = require("../config/groups");
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY || "sk_test_dummy_key");
 const frontendUrl = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
 
-const priceName = (plan) => `WiserShifts ${PLANS[plan].label}, per community`;
+const productName = (plan) => `WiserShifts ${PLANS[plan].label}, per community`;
+const httpError = (status, message, errorCode) => Object.assign(new Error(message), { statusCode: status, errorCode });
+const PLAN_RANK = Object.fromEntries(PAID_PLAN_KEYS.map((k, i) => [k, i]));
 
-/** Plan fields to write on each building from the group's billing (pure). */
-function buildingPlanFields(billing) {
-  const paying = billing && PAID_PLAN_KEYS.includes(billing.plan) && PAID_STATUSES.includes(billing.status);
-  if (paying) {
-    return { plan: billing.plan, billingInterval: billing.interval, subscriptionStatus: billing.status, billedByGroup: true };
-  }
-  // Ended: the buildings go back to Free (nothing is deleted).
-  return { plan: "free", billingInterval: null, subscriptionStatus: billing?.status === "canceled" ? "canceled" : "inactive", billedByGroup: false };
-}
+// ---------- pure ----------
 
-/** Copies the group's plan onto its buildings (only the ones the group bills). */
-async function applyGroupPlan(group) {
-  const fields = buildingPlanFields(group.billing);
-  const filter = fields.billedByGroup
-    ? { groupId: group._id, $or: [{ billedByGroup: true }, { stripeSubscriptionId: null }] }
-    : { groupId: group._id, billedByGroup: true };
-  await Tenant.updateMany(filter, { $set: fields });
-}
-
-/** Buildings that still pay on their own (they need moving over by hand first). */
+/** Buildings that pay on their own (Stripe subscription of their own, not the group's). */
 const ownSubscriptions = (buildings) =>
   buildings.filter((b) => !b.billedByGroup && b.stripeSubscriptionId && PAID_STATUSES.includes(b.subscriptionStatus));
+
+/** The communities the group invoice covers (everyone but those paying on their own). */
+const onGroupInvoice = (buildings) => {
+  const own = new Set(ownSubscriptions(buildings).map((b) => String(b._id)));
+  return buildings.filter((b) => !own.has(String(b._id)));
+};
+
+/** Plan fields for one community from the group's billing (pure). */
+function buildingPlanFields(billing, plan) {
+  const paying = billing && PAID_STATUSES.includes(billing.status) && PAID_PLAN_KEYS.includes(plan);
+  if (paying) {
+    return { plan, billingInterval: billing.interval, subscriptionStatus: billing.status, billedByGroup: true };
+  }
+  // Not paying (or ended): back to Free. Nothing is deleted.
+  return { plan: "free", billingInterval: null, subscriptionStatus: billing?.status === "canceled" ? "canceled" : "inactive", billedByGroup: false };
+}
 
 /**
  * Card trial on the group's first checkout: 7 days monthly, 30 yearly, the
@@ -49,44 +59,137 @@ function groupTrialDays(group, buildings, interval) {
   return CHECKOUT_TRIAL_DAYS[interval] || 0;
 }
 
-/** How many communities to pay for: what they ask, never fewer than the group has. */
-const communitiesToBill = (asked, have) => Math.min(500, Math.max(1, have, Number.isInteger(Number(asked)) ? Number(asked) : 0));
+/** What the group pays now, from its communities' plans. */
+const quoteFor = (buildings, interval) => priceGroupPlans({ plans: buildings.map(communityPlan), interval });
 
-/** Stripe Checkout for the whole group. */
-async function createGroupCheckout(group, { plan, interval = "month", email, communities }) {
-  const buildings = await Tenant.find({ groupId: group._id }).select("name billedByGroup stripeSubscriptionId subscriptionStatus cardTrialUsedAt").lean();
-  const quote = groupPrice({ plan, interval, buildings: communitiesToBill(communities, buildings.length) });
-  if (!quote) {
-    const err = new Error(`plan must be one of: ${PAID_PLAN_KEYS.join(", ")}; interval month or year`);
-    err.statusCode = 400;
-    throw err;
+/**
+ * The Stripe item changes to go from the subscription's current lines to the
+ * wanted ones (pure). current: [{ plan, id, unitAmount, quantity }];
+ * wanted: quote.lines. priceIds: plan → a Price at the wanted amount (only
+ * for lines whose amount changed or that are new).
+ */
+function itemChanges(current, wanted, priceIds = {}) {
+  const changes = [];
+  const byPlan = new Map(current.map((c) => [c.plan, c]));
+  for (const w of wanted) {
+    const c = byPlan.get(w.plan);
+    if (!c) {
+      changes.push({ price: priceIds[w.plan], quantity: w.quantity });
+      continue;
+    }
+    const change = { id: c.id };
+    if (c.quantity !== w.quantity) change.quantity = w.quantity;
+    if (c.unitAmount !== w.each) change.price = priceIds[w.plan];
+    if (Object.keys(change).length > 1) changes.push(change);
   }
-  const own = ownSubscriptions(buildings);
+  const wantedPlans = new Set(wanted.map((w) => w.plan));
+  for (const c of current) if (!wantedPlans.has(c.plan)) changes.push({ id: c.id, deleted: true });
+  return changes;
+}
+
+/** The subscription's lines as { plan, id, unitAmount, quantity } (price.product expanded, or our saved items). */
+function linesOf(subscription, saved = []) {
+  const savedByItem = new Map(saved.map((i) => [i.stripeItemId, i.plan]));
+  return (subscription.items?.data || [])
+    .map((it) => ({
+      plan: it.price?.product?.metadata?.plan || it.price?.metadata?.plan || savedByItem.get(it.id) || null,
+      id: it.id,
+      priceId: it.price?.id || null,
+      unitAmount: it.price?.unit_amount ?? null,
+      quantity: it.quantity || 0,
+    }))
+    .filter((l) => PAID_PLAN_KEYS.includes(l.plan));
+}
+
+/** Billing fields from a Stripe subscription (pure). */
+function billingFromSubscription(subscription, meta = {}, saved = []) {
+  const m = { ...(subscription.metadata || {}), ...meta };
+  const status = subscription.status === "incomplete_expired" ? "canceled" : subscription.status;
+  const lines = linesOf(subscription, saved);
+  const first = subscription.items?.data?.[0];
+  const top = lines.map((l) => l.plan).sort((a, b) => PLAN_RANK[b] - PLAN_RANK[a])[0] || (PAID_PLAN_KEYS.includes(m.plan) ? m.plan : null);
+  return {
+    plan: top,
+    interval: ["month", "year"].includes(m.interval) ? m.interval : first?.price?.recurring?.interval || null,
+    status: ["trialing", "active", "past_due", "canceled"].includes(status) ? status : "inactive",
+    stripeSubscriptionId: status === "canceled" ? null : subscription.id,
+    stripePriceId: first?.price?.id || null,
+    quantity: lines.reduce((a, l) => a + l.quantity, 0),
+    items: lines.map((l) => ({ plan: l.plan, quantity: l.quantity, unitAmount: l.unitAmount, stripeItemId: l.id, stripePriceId: l.priceId })),
+  };
+}
+
+// ---------- database ----------
+
+const BUILDING_FIELDS = "name groupPlan estimatedStaff billedByGroup stripeSubscriptionId subscriptionStatus cardTrialUsedAt setupCompletedAt";
+
+/** The group's communities with their active staff counts. */
+async function communitiesOf(groupId) {
+  const buildings = await Tenant.find({ groupId }).select(BUILDING_FIELDS).sort({ name: 1 }).lean();
+  const counts = await User.aggregate([
+    { $match: { tenantId: { $in: buildings.map((b) => b._id) }, loginEnabled: false, status: "active" } },
+    { $group: { _id: "$tenantId", n: { $sum: 1 } } },
+  ]);
+  const byId = new Map(counts.map((c) => [String(c._id), c.n]));
+  return buildings.map((b) => ({ ...b, activeStaff: byId.get(String(b._id)) || 0 }));
+}
+
+/** Saves each community's plan (filling in suggestions where none was chosen yet). */
+async function fixPlans(buildings) {
+  for (const b of buildings) {
+    if (!PAID_PLAN_KEYS.includes(b.groupPlan)) {
+      b.groupPlan = communityPlan(b);
+      await Tenant.updateOne({ _id: b._id }, { $set: { groupPlan: b.groupPlan } });
+    }
+  }
+  return buildings;
+}
+
+/** Copies each community's plan onto it (only the ones the group bills). */
+async function applyGroupPlan(group) {
+  const buildings = await Tenant.find({ groupId: group._id }).select(BUILDING_FIELDS).lean();
+  const ownIds = new Set(ownSubscriptions(buildings).map((b) => String(b._id)));
+  for (const b of buildings) {
+    if (ownIds.has(String(b._id))) continue;
+    const plan = PAID_PLAN_KEYS.includes(b.groupPlan) ? b.groupPlan : group.billing?.plan;
+    const fields = buildingPlanFields(group.billing, plan);
+    // Only take back what the group gave: a community not billed by the group keeps its plan.
+    if (!fields.billedByGroup && !b.billedByGroup) continue;
+    await Tenant.updateOne({ _id: b._id }, { $set: fields });
+  }
+}
+
+/** Stripe Checkout for the whole group: one line per plan. */
+async function createGroupCheckout(group, { interval = "month", email }) {
+  if (!["month", "year"].includes(interval)) throw httpError(400, "interval must be month or year");
+  const all = await communitiesOf(group._id);
+  const own = ownSubscriptions(all);
   if (own.length) {
-    const err = new Error(
+    throw httpError(
+      409,
       `${own.map((b) => b.name).join(", ")} already pay${own.length === 1 ? "s" : ""} on ${own.length === 1 ? "its" : "their"} own. Contact us and we'll move ${own.length === 1 ? "it" : "them"} onto the group invoice.`,
+      "BUILDING_PAYS_SEPARATELY",
     );
-    err.statusCode = 409;
-    err.errorCode = "BUILDING_PAYS_SEPARATELY";
-    throw err;
   }
+  const buildings = await fixPlans(all);
+  const quote = quoteFor(buildings, interval);
+  if (!quote.lines.length) throw httpError(400, "Add a community first");
   const trialDays = groupTrialDays(group, buildings, interval);
-  const metadata = { groupId: String(group._id), plan, interval, ...(trialDays ? { cardTrial: String(trialDays) } : {}) };
+  const metadata = { groupId: String(group._id), interval, ...(trialDays ? { cardTrial: String(trialDays) } : {}) };
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
-    line_items: [
-      {
-        price_data: { currency: "usd", product_data: { name: priceName(plan) }, unit_amount: quote.each, recurring: { interval } },
-        quantity: quote.buildings,
+    line_items: quote.lines.map((l) => ({
+      price_data: {
+        currency: "usd",
+        product_data: { name: productName(l.plan), metadata: { plan: l.plan } },
+        unit_amount: l.each,
+        recurring: { interval },
       },
-    ],
+      quantity: l.quantity,
+    })),
     client_reference_id: `group:${group._id}`,
     metadata,
-    ...(group.billing?.stripeCustomerId
-      ? { customer: group.billing.stripeCustomerId }
-      : email
-        ? { customer_email: email }
-        : {}),
+    ...(group.billing?.stripeCustomerId ? { customer: group.billing.stripeCustomerId } : email ? { customer_email: email } : {}),
     subscription_data: { metadata, ...(trialDays ? { trial_period_days: trialDays } : {}) },
     success_url: `${frontendUrl()}/group?tab=billing&billing=success`,
     cancel_url: `${frontendUrl()}/group?tab=billing&billing=cancel`,
@@ -94,22 +197,9 @@ async function createGroupCheckout(group, { plan, interval = "month", email, com
   return { url: session.url, quote, trialDays };
 }
 
-/** Billing fields from a Stripe subscription (pure). */
-function billingFromSubscription(subscription, meta = {}) {
-  const item = subscription.items?.data?.[0];
-  const m = { ...(subscription.metadata || {}), ...meta };
-  const status = subscription.status === "incomplete_expired" ? "canceled" : subscription.status;
-  return {
-    plan: PAID_PLAN_KEYS.includes(m.plan) ? m.plan : null,
-    interval: ["month", "year"].includes(m.interval) ? m.interval : item?.price?.recurring?.interval || null,
-    status: ["trialing", "active", "past_due", "canceled"].includes(status) ? status : "inactive",
-    stripeSubscriptionId: status === "canceled" ? null : subscription.id,
-    stripePriceId: item?.price?.id || null,
-    quantity: item?.quantity || 0,
-  };
-}
+const retrieveSubscription = (id) => stripe.subscriptions.retrieve(id, { expand: ["items.data.price.product"] });
 
-/** Saves billing on the group and copies the plan to its buildings. */
+/** Saves billing on the group and copies each community's plan onto it. */
 async function saveGroupBilling(groupId, fields) {
   const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined).map(([k, v]) => [`billing.${k}`, v]));
   const group = await Group.findByIdAndUpdate(groupId, { $set: set }, { new: true });
@@ -125,21 +215,25 @@ async function handleGroupEvent(type, object) {
   if (type === "checkout.session.completed") {
     const groupId = object.metadata?.groupId;
     if (!groupId || !object.subscription) return false;
-    const subscription = await stripe.subscriptions.retrieve(object.subscription);
+    const subscription = await retrieveSubscription(object.subscription);
     await saveGroupBilling(groupId, {
       ...billingFromSubscription(subscription, object.metadata),
       stripeCustomerId: object.customer || null,
       billingEmail: object.customer_details?.email || object.customer_email || null,
       ...(object.metadata?.cardTrial ? { trialUsedAt: new Date() } : {}),
     });
-    console.log(`✅ Group ${groupId} subscribed (${object.metadata?.plan})`);
+    console.log(`✅ Group ${groupId} subscribed`);
     return true;
   }
   if (type === "customer.subscription.updated" || type === "customer.subscription.deleted") {
-    const group = await Group.findOne({ "billing.stripeSubscriptionId": object.id }).select("_id").lean();
+    const group = await Group.findOne({ "billing.stripeSubscriptionId": object.id }).select("_id billing.items").lean();
     if (!group) return Boolean(object.metadata?.groupId);
-    const sub = type === "customer.subscription.deleted" ? { ...object, status: "canceled" } : object;
-    await saveGroupBilling(group._id, billingFromSubscription(sub));
+    if (type === "customer.subscription.deleted") {
+      await saveGroupBilling(group._id, billingFromSubscription({ ...object, status: "canceled" }, {}, group.billing?.items));
+    } else {
+      const subscription = await retrieveSubscription(object.id).catch(() => object);
+      await saveGroupBilling(group._id, billingFromSubscription(subscription, {}, group.billing?.items));
+    }
     return true;
   }
   if (type === "invoice.paid" || type === "invoice.payment_failed") {
@@ -154,44 +248,51 @@ async function handleGroupEvent(type, object) {
 }
 
 /**
- * After a building is added or removed: the subscription's quantity (and
- * the per-building price, if the volume tier changed) follow the count.
- * Prorated by Stripe. No-op when the group doesn't pay through Stripe.
+ * After a community is added or its plan changes: the subscription's lines
+ * follow (quantities per plan, and prices when the volume tier changed).
+ * Prorated by Stripe. Without a group subscription, only the communities'
+ * plans are saved.
  */
-async function syncGroupQuantity(groupId) {
-  const group = await Group.findById(groupId);
+async function syncGroupBilling(groupId) {
+  const group = await Group.findById(groupId).lean();
   const b = group?.billing;
-  if (!b?.stripeSubscriptionId || !PAID_STATUSES.includes(b.status) || !b.plan) return { synced: false };
-  const count = await Tenant.countDocuments({ groupId });
-  // Paid for more than they've set up yet: nothing to change.
-  if (count <= (b.quantity || 0)) return { synced: false, reason: "within_paid" };
-  const quote = groupPrice({ plan: b.plan, interval: b.interval || "month", buildings: count });
-  const subscription = await stripe.subscriptions.retrieve(b.stripeSubscriptionId);
-  const item = subscription.items?.data?.[0];
-  if (!item) return { synced: false };
-  const update = { id: item.id, quantity: quote.buildings };
-  if (item.price?.unit_amount !== quote.each) {
+  const buildings = await fixPlans(onGroupInvoice(await communitiesOf(groupId)));
+  if (!b?.stripeSubscriptionId || !PAID_STATUSES.includes(b.status)) return { synced: false };
+  const interval = b.interval || "month";
+  const quote = quoteFor(buildings, interval);
+  const subscription = await retrieveSubscription(b.stripeSubscriptionId);
+  const current = linesOf(subscription, b.items);
+  const byPlan = new Map(current.map((c) => [c.plan, c]));
+  const priceIds = {};
+  for (const w of quote.lines) {
+    const c = byPlan.get(w.plan);
+    if (c && c.unitAmount === w.each) continue;
     const price = await stripe.prices.create({
       currency: "usd",
-      unit_amount: quote.each,
-      recurring: { interval: quote.interval },
-      product_data: { name: priceName(b.plan) },
-      metadata: { plan: b.plan, interval: quote.interval, perBuilding: "true" },
+      unit_amount: w.each,
+      recurring: { interval },
+      product_data: { name: productName(w.plan), metadata: { plan: w.plan } },
+      metadata: { plan: w.plan, perCommunity: "true" },
     });
-    update.price = price.id;
+    priceIds[w.plan] = price.id;
   }
-  await stripe.subscriptions.update(b.stripeSubscriptionId, { items: [update], proration_behavior: "create_prorations" });
-  await saveGroupBilling(groupId, { quantity: quote.buildings, ...(update.price ? { stripePriceId: update.price } : {}) });
+  const items = itemChanges(current, quote.lines, priceIds);
+  if (!items.length) {
+    await applyGroupPlan(group);
+    return { synced: false, reason: "no_change", quote };
+  }
+  const updated = await stripe.subscriptions.update(b.stripeSubscriptionId, {
+    items,
+    proration_behavior: "create_prorations",
+    expand: ["items.data.price.product"],
+  });
+  await saveGroupBilling(groupId, billingFromSubscription(updated, { interval }, b.items));
   return { synced: true, quote };
 }
 
 /** Stripe's billing portal for the group's customer. */
 async function groupPortal(group) {
-  if (!group.billing?.stripeCustomerId) {
-    const err = new Error("The group has no billing account yet");
-    err.statusCode = 400;
-    throw err;
-  }
+  if (!group.billing?.stripeCustomerId) throw httpError(400, "The group has no billing account yet");
   const session = await stripe.billingPortal.sessions.create({
     customer: group.billing.stripeCustomerId,
     return_url: `${frontendUrl()}/group`,
@@ -201,14 +302,20 @@ async function groupPortal(group) {
 
 module.exports = {
   groupTrialDays,
-  communitiesToBill,
   buildingPlanFields,
   billingFromSubscription,
+  itemChanges,
+  linesOf,
   ownSubscriptions,
+  onGroupInvoice,
+  quoteFor,
+  communitiesOf,
   applyGroupPlan,
   createGroupCheckout,
   handleGroupEvent,
   saveGroupBilling,
-  syncGroupQuantity,
+  syncGroupBilling,
+  // Old name, still used when a community is added.
+  syncGroupQuantity: syncGroupBilling,
   groupPortal,
 };

@@ -59,13 +59,17 @@ const assertLimit = async (req, kind, adding = 1) => {
     throw planError(
       402,
       "PLAN_LIMIT_REACHED",
-      `Your ${req.plan.label} plan allows ${limit} ${limit === 1 ? kind.replace(/s$/, "") : kind}`,
+      `Your ${req.plan.label} plan allows ${limit} ${limit === 1 ? kind.replace(/s$/, "") : kind}${
+        // On a group's invoice, the group owner moves the community to a bigger plan.
+        req.tenant?.billedByGroup ? ". Ask your group owner to move this community to a bigger plan" : ""
+      }`,
       {
         kind,
         used,
         limit: serializeLimit(limit),
         currentPlan: req.plan.key,
-        trialAvailable: trialAvailable(req.tenant),
+        trialAvailable: req.tenant?.billedByGroup ? false : trialAvailable(req.tenant),
+        billedByGroup: Boolean(req.tenant?.billedByGroup),
       },
     );
   }
@@ -90,7 +94,9 @@ const assertNotOverLimit = async (req) => {
   throw planError(
     402,
     "OVER_PLAN_LIMIT",
-    `You have more staff or schedulers than the ${req.plan.label} plan allows. Upgrade, or archive staff to get back under the limit.`,
+    req.tenant?.billedByGroup
+      ? `This community has more staff or schedulers than its ${req.plan.label} plan allows. Ask your group owner to move it to a bigger plan, or archive staff to get back under the limit.`
+      : `You have more staff or schedulers than the ${req.plan.label} plan allows. Upgrade, or archive staff to get back under the limit.`,
     {
       usage,
       limits: {
@@ -98,7 +104,8 @@ const assertNotOverLimit = async (req) => {
         schedulers: serializeLimit(req.plan.schedulers),
       },
       currentPlan: req.plan.key,
-      trialAvailable: trialAvailable(req.tenant),
+      trialAvailable: req.tenant?.billedByGroup ? false : trialAvailable(req.tenant),
+      billedByGroup: Boolean(req.tenant?.billedByGroup),
       graceWeekAvailable:
         inPostTrialGrace(req.tenant) && !req.tenant.graceWeekStart,
     },

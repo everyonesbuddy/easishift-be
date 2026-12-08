@@ -18,6 +18,7 @@ const groupSchema = new mongoose.Schema(
     // How many communities they said they run (signup); the default number to pay for.
     plannedCommunities: { type: Number, min: 1, max: 500, default: null },
     billing: {
+      // The biggest plan on the invoice (for display); each community has its own (Tenant.groupPlan).
       plan: { type: String, enum: ["starter", "growth", "premium", null], default: null },
       interval: { type: String, enum: ["month", "year", null], default: null },
       status: {
@@ -29,9 +30,24 @@ const groupSchema = new mongoose.Schema(
       stripeCustomerId: { type: String, default: null },
       stripeSubscriptionId: { type: String, default: null, index: true },
       stripePriceId: { type: String, default: null },
-      // Communities paid for: chosen at checkout (at least the number in the
-      // group) and raised automatically when more are added.
+      // Communities on the invoice (all lines together).
       quantity: { type: Number, default: 0 },
+      // One line per plan on the subscription: Starter × 2, Growth × 3, ...
+      items: {
+        type: [
+          new mongoose.Schema(
+            {
+              plan: { type: String, enum: ["starter", "growth", "premium"], required: true },
+              quantity: { type: Number, default: 0 },
+              unitAmount: { type: Number, default: null },
+              stripeItemId: { type: String, default: null },
+              stripePriceId: { type: String, default: null },
+            },
+            { _id: false },
+          ),
+        ],
+        default: [],
+      },
       // The first checkout gets the card trial once (like a single community).
       trialUsedAt: { type: Date, default: null },
     },

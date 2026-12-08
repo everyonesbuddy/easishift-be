@@ -1381,7 +1381,8 @@ test("playbook v18: the blog is one post a week", async () => {
   HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 17 } } : null);
   HqSync.updateOne = async () => ({});
   HqPlaybookPlay.find = () => q([{ _id: "s", seedKey: "search-templates", weeklyTarget: 0.5, volume: st.volume, steps: v16.BLOG_V17.steps }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = u.$set); // v20 adds a play with $setOnInsert
+  // Later versions update the same play again (v34 pauses Facebook): keep every change.
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = { ...(set || {}), ...u.$set }); // v20 adds a play with $setOnInsert
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {
@@ -1417,7 +1418,8 @@ test("playbook v19: Facebook groups is one play that fits every group's rules", 
   HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 18 } } : null);
   HqSync.updateOne = async () => ({});
   HqPlaybookPlay.find = () => q([{ _id: "f", seedKey: "facebook-groups", ...fbPlay, scripts: [...fbPlay.scripts, mine] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = u.$set); // v20 adds a play with $setOnInsert
+  // Later versions update the same play again (v34 pauses Facebook): keep every change.
+  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = { ...(set || {}), ...u.$set }); // v20 adds a play with $setOnInsert
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {
@@ -1548,7 +1550,8 @@ test("playbook v23: polls become tips, only where untouched", async () => {
       { _id: "li", seedKey: "linkedin-posts", scripts: [{ label: "Post formula", body: v23.OLD.postFormula }, v23.OLD.pollFormula, { label: "Mine", body: "x" }] },
       { _id: "page", seedKey: "facebook-page", steps: ["Set it up once.", v23.PAGE_STEP.from] },
     ]);
-  HqPlaybookPlay.updateOne = async (f, u) => (sets[f._id] = u.$set);
+  // Later versions update the same play again (v34: audience, pausing Facebook): keep every change.
+  HqPlaybookPlay.updateOne = async (f, u) => (sets[f._id] = { ...(sets[f._id] || {}), ...(u.$set || {}) });
   try {
     await require("../controllers/hqPlaybookController").ensureSeeded();
   } finally {

@@ -33,6 +33,31 @@ function listKind(p) {
   return null;
 }
 
+/**
+ * How many buildings each facility's group has (by group name, or the
+ * group record's count), so groups of the size we sell to come first.
+ */
+function groupSizes(facilities = []) {
+  const norm = (x) => String(x || "").trim().toLowerCase();
+  const counted = new Map();
+  const recorded = new Map();
+  for (const f of facilities) {
+    const g = norm(f.group || (f.accountType === "group" ? f.name : ""));
+    if (!g) continue;
+    if (f.accountType === "group") recorded.set(g, Math.max(recorded.get(g) || 0, Number(f.buildingsInGroup) || 0));
+    else if (f.accountType !== "company") counted.set(g, (counted.get(g) || 0) + 1);
+  }
+  return (f) => {
+    if (!f) return null;
+    const g = norm(f.group || (f.accountType === "group" ? f.name : ""));
+    if (!g) return 1;
+    return Math.max(recorded.get(g) || 0, counted.get(g) || 0, Number(f.buildingsInGroup) || 0) || 1;
+  };
+}
+
+/** Lower is better: groups of 3 to 20 first, then 2, then bigger chains, then independents. */
+const groupFit = (n) => (n === null || n === undefined ? 3 : n >= 3 && n <= 20 ? 0 : n === 2 ? 1 : n > 20 ? 2 : 4);
+
 /** Spread n to-dos over Monday (0) to Friday (4), front-loaded. */
 const dayFor = (i, n) => Math.min(4, Math.floor(i / Math.max(1, Math.ceil(n / 5))));
 
@@ -99,6 +124,7 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
   const open = (f) => f && !f.tenantId && !NOT_A_BUILDING.has(f.accountType) && !DONE_STAGE.test(f.stage || "");
   const tierOf = (f) => f?.tier || 9;
+  const sizeOf = groupSizes(facilities);
 
   if ((play.audience || []).includes("scheduler")) {
     // Department heads we already have a name for come first, called or
@@ -117,7 +143,7 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
     const desks = facilities
       // A building where we already know a department head is worked through them, not the front desk.
       .filter((f) => open(f) && reach(f) && !skip.has(String(f._id)) && fresh(f._id) && !covered.has(String(f._id)))
-      .sort((a, b) => due(a) - due(b) || tierOf(a) - tierOf(b) || noPhone(a) - noPhone(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
+      .sort((a, b) => due(a) - due(b) || groupFit(sizeOf(a)) - groupFit(sizeOf(b)) || tierOf(a) - tierOf(b) || noPhone(a) - noPhone(b) || new Date(a.lastCallDate || 0) - new Date(b.lastCallDate || 0) || String(a.name).localeCompare(String(b.name)))
       .map((f) => ({ ...facilityTodo(f, touch), ...(noPhone(f) ? { needsPhone: true } : {}) }));
     const one = new Set();
     const firstPerBuilding = named.filter((c) => (one.has(String(c.facilityId)) ? false : one.add(String(c.facilityId))));
@@ -144,9 +170,13 @@ function peopleFor(play, { facilities = [], contacts = [], lastTouch = new Map()
   const inside = championBuildings(acts, plays);
   const gated = (c) => ROLES.director.includes(c.role);
   const ready = (c) => !gated(c) || (c.facilityId && inside.has(String(c.facilityId)));
+  // Group leaders sit on the group's record (or one of its buildings): both count as open.
+  const forGroups = (play.audience || []).includes("operator");
+  const openFor = (f) => (forGroups ? f && f.accountType !== "company" && !f.tenantId && !DONE_STAGE.test(f.stage || "") : open(f));
+  const fit = (c) => (forGroups ? groupFit(sizeOf(fById.get(String(c.facilityId)))) : 0);
   return contacts
-    .filter((c) => roles.has(c.role) && ready(c) && reach(c) && !skip.has(String(c._id)) && fresh(c._id) && (!c.facilityId || open(fById.get(String(c.facilityId))) || !fById.has(String(c.facilityId))))
-    .sort((a, b) => tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)))
+    .filter((c) => roles.has(c.role) && ready(c) && reach(c) && !skip.has(String(c._id)) && fresh(c._id) && (!c.facilityId || openFor(fById.get(String(c.facilityId))) || !fById.has(String(c.facilityId))))
+    .sort((a, b) => fit(a) - fit(b) || tierOf(fById.get(String(a.facilityId))) - tierOf(fById.get(String(b.facilityId))) || String(a.name).localeCompare(String(b.name)))
     .map((c) => {
       const t = { ...contactTodo(c, fById, touch), phone: touch === "call" ? reach(c) : "" };
       const a = gated(c) && inside.get(String(c.facilityId));
@@ -452,4 +482,4 @@ function moreFor(play, ctx, limit = 8) {
   return peopleFor(play, { ...ctx, skip }).slice(0, limit);
 }
 
-module.exports = { recapTodos, championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };
+module.exports = { groupSizes, groupFit, recapTodos, championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };

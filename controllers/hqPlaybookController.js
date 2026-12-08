@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 33;
+const SEED_VERSION = 34;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -121,6 +121,7 @@ async function runSeed() {
   if (version < 31) await migrateV31();
   if (version < 32) await migrateV32();
   if (version < 33) await migrateV33();
+  if (version < 34) await migrateV34();
   await HqSync.updateOne({ key: "playbook-seed" }, { $set: { data: { version: SEED_VERSION } } }, { upsert: true });
 }
 
@@ -237,6 +238,51 @@ async function migrateV33() {
     if (p.seedKey === "calls-front-desk" && JSON.stringify(p.steps) === JSON.stringify(v26.STEPS)) set.steps = v33.CALL_STEPS;
     await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
   }
+}
+
+/**
+ * Version 34: groups first. A calls campaign for group leaders (COO, VP of
+ * operations, regional, owner) leads the week; the building calls campaign
+ * goes to 24 a week; cold email to group leaders is back with group copy;
+ * Facebook stops; LinkedIn and the newsletter speak to leadership. The
+ * overview and the group-leader buyer are rewritten for the new direction.
+ */
+async function migrateV34() {
+  const v34 = require("../utils/hq/playbookGroupsFirstV34");
+  const plays = await HqPlaybookPlay.find({}).select("seedKey active startNew audience who").lean();
+  const bySeed = new Map(plays.filter((p) => p.seedKey).map((p) => [p.seedKey, p]));
+  if (!bySeed.has(v34.GROUP_PLAY.seedKey)) {
+    await HqPlaybookPlay.updateOne({ seedKey: v34.GROUP_PLAY.seedKey }, { $setOnInsert: v34.GROUP_PLAY }, { upsert: true });
+  }
+  for (const p of plays) {
+    const set = {};
+    if (p.seedKey === "calls-front-desk") Object.assign(set, v34.BUILDING_CALLS);
+    if (p.seedKey === "email-operator") {
+      Object.assign(set, {
+        active: true,
+        startNew: true,
+        title: "Group leaders cold email",
+        who: v34.GROUP_PLAY.who,
+        goal: "A 30-minute demo of the group overview.",
+        scripts: v34.OPERATOR_EMAILS,
+        followUps: [4, 10],
+        weeklyTarget: 10,
+        volume: "10 new group leaders a week.",
+      });
+    }
+    if (v34.PAUSE.includes(p.seedKey) && p.active !== false) set.active = false;
+    if (p.seedKey === "linkedin-posts") set.audience = ["operator", "director"];
+    if (p.seedKey === "newsletter") set.audience = ["operator", "director"];
+    if (Object.keys(set).length) await HqPlaybookPlay.updateOne({ _id: p._id }, { $set: set });
+  }
+  const meta = await HqSync.findOne({ key: "playbook" }).lean();
+  const d = meta?.data;
+  if (!d) return;
+  const set = { "data.overview": v34.OVERVIEW };
+  if (Array.isArray(d.buyers)) {
+    set["data.buyers"] = d.buyers.map((b) => (b.key === "operator" ? { ...b, ...v34.OPERATOR_BUYER } : b));
+  }
+  await HqSync.updateOne({ key: "playbook" }, { $set: set });
 }
 
 /**

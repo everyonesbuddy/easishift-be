@@ -76,6 +76,20 @@ const tenantSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // In a group: the plan this community is on (each community can be on
+    // its own plan, all on the group's one invoice), and roughly how many
+    // staff it has (given when it was added, before staff are entered).
+    groupPlan: {
+      type: String,
+      enum: ["starter", "growth", "premium", null],
+      default: null,
+    },
+    estimatedStaff: {
+      type: Number,
+      min: 0,
+      max: 5000,
+      default: null,
+    },
 
     /**
      * TERMS AND CONDITIONS

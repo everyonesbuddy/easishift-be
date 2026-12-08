@@ -61,14 +61,19 @@ test("group price: per building, less a volume discount", () => {
 });
 
 test("billing: the group's plan is copied to its buildings, and taken off when it ends", () => {
-  assert.deepEqual(buildingPlanFields({ plan: "growth", interval: "month", status: "active" }), {
-    plan: "growth", billingInterval: "month", subscriptionStatus: "active", billedByGroup: true,
+  // Each community gets its own plan from the group's subscription.
+  assert.deepEqual(buildingPlanFields({ interval: "month", status: "active" }, "starter"), {
+    plan: "starter", billingInterval: "month", subscriptionStatus: "active", billedByGroup: true,
   });
-  assert.equal(buildingPlanFields({ plan: "growth", status: "canceled" }).plan, "free");
-  assert.equal(buildingPlanFields(null).billedByGroup, false);
+  assert.equal(buildingPlanFields({ status: "canceled" }, "growth").plan, "free");
+  assert.equal(buildingPlanFields(null, "growth").billedByGroup, false);
 
-  const sub = { id: "sub_1", status: "active", metadata: { groupId: G, plan: "premium", interval: "year" }, items: { data: [{ quantity: 4, price: { id: "price_1" } }] } };
-  assert.deepEqual(billingFromSubscription(sub), { plan: "premium", interval: "year", status: "active", stripeSubscriptionId: "sub_1", stripePriceId: "price_1", quantity: 4 });
+  const item = (id, plan, quantity, amount) => ({ id, quantity, price: { id: `price_${id}`, unit_amount: amount, recurring: { interval: "year" }, product: { metadata: { plan } } } });
+  const sub = { id: "sub_1", status: "active", metadata: { groupId: G, interval: "year" }, items: { data: [item("si_s", "starter", 2, 432000), item("si_p", "premium", 1, 864000)] } };
+  const out = billingFromSubscription(sub);
+  assert.equal(out.plan, "premium", "the biggest plan, for display");
+  assert.equal(out.quantity, 3);
+  assert.deepEqual(out.items.map((i) => [i.plan, i.quantity, i.stripeItemId]), [["starter", 2, "si_s"], ["premium", 1, "si_p"]]);
   assert.equal(billingFromSubscription({ ...sub, status: "canceled" }).stripeSubscriptionId, null);
 
   const paying = [
@@ -205,13 +210,53 @@ test("copying setup takes roles and shifts, never the time zone or time clock", 
   assert.deepEqual(out, { roleFamilies: ["cna"], weekStartsOn: 1 });
 });
 
-test("group checkout: pay for the communities you run, card trial once", () => {
-  const { groupTrialDays, communitiesToBill } = require("../utils/groupBilling");
-  assert.equal(communitiesToBill(6, 1), 6, "signed up with 6, one set up so far");
-  assert.equal(communitiesToBill(2, 4), 4, "never fewer than the group has");
-  assert.equal(communitiesToBill(undefined, 3), 3);
+test("group checkout: card trial once", () => {
+  const { groupTrialDays } = require("../utils/groupBilling");
   assert.equal(groupTrialDays({ billing: {} }, [{}], "month"), 7);
   assert.equal(groupTrialDays({ billing: {} }, [{}], "year"), 30);
   assert.equal(groupTrialDays({ billing: { trialUsedAt: new Date() } }, [], "month"), 0);
   assert.equal(groupTrialDays({ billing: {} }, [{ stripeSubscriptionId: "sub_1" }], "month"), 0, "a community already paid through Stripe");
+});
+
+test("each community on the plan that fits its staff, one invoice, discount for the whole group", () => {
+  const { suggestPlan, communityPlan, priceGroupPlans } = require("../config/groups");
+  assert.deepEqual([0, 50, 51, 100, 101, 150, 400].map(suggestPlan), ["starter", "starter", "growth", "growth", "premium", "premium", "premium"]);
+  // Chosen beats suggested; real staff beats a low estimate.
+  assert.equal(communityPlan({ groupPlan: "premium", activeStaff: 20 }), "premium");
+  assert.equal(communityPlan({ estimatedStaff: 40, activeStaff: 70 }), "growth");
+
+  // 100 (Silver Comet), 50, 100, 150, 40 and 90 staff: 6 communities, 10% off each.
+  const plans = [100, 50, 100, 150, 40, 90].map(suggestPlan);
+  const q = priceGroupPlans({ plans, interval: "month" });
+  assert.equal(q.communities, 6);
+  assert.equal(q.off, 0.1);
+  assert.deepEqual(q.lines.map((l) => [l.plan, l.quantity, l.each]), [["starter", 2, 45000], ["growth", 3, 72000], ["premium", 1, 90000]]);
+  assert.equal(q.total, 396000);
+  assert.equal(q.saved, 44000);
+});
+
+test("changing the invoice: quantities move, a new plan is added, an empty plan is removed", () => {
+  const { itemChanges } = require("../utils/groupBilling");
+  const current = [
+    { plan: "starter", id: "si_s", unitAmount: 47500, quantity: 2 },
+    { plan: "growth", id: "si_g", unitAmount: 76000, quantity: 1 },
+  ];
+  // Community A moves up to Growth and a Premium community is added (4 communities, still 5% off).
+  const wanted = [
+    { plan: "starter", quantity: 1, each: 47500 },
+    { plan: "growth", quantity: 2, each: 76000 },
+    { plan: "premium", quantity: 1, each: 95000 },
+  ];
+  assert.deepEqual(itemChanges(current, wanted, { premium: "price_p" }), [
+    { id: "si_s", quantity: 1 },
+    { id: "si_g", quantity: 2 },
+    { price: "price_p", quantity: 1 },
+  ]);
+  // A sixth community crosses into 10% off: every line gets a new price; Starter is gone.
+  const sixth = [{ plan: "growth", quantity: 6, each: 72000 }];
+  assert.deepEqual(itemChanges(current, sixth, { growth: "price_g2" }), [
+    { id: "si_g", quantity: 6, price: "price_g2" },
+    { id: "si_s", deleted: true },
+  ]);
+  assert.deepEqual(itemChanges(current, [{ plan: "starter", quantity: 2, each: 47500 }, { plan: "growth", quantity: 1, each: 76000 }]), [], "nothing to change");
 });

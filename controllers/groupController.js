@@ -18,10 +18,10 @@ const GroupMember = require("../models/groupMemberModel");
 const Tenant = require("../models/tenantModel");
 const User = require("../models/userModel");
 const FacilityPreferences = require("../models/facilityPreferencesModel");
-const { GROUP_ROLES, GROUP_ROLE_KEYS, canManageGroup, groupPrice, VOLUME_TIERS } = require("../config/groups");
+const { GROUP_ROLES, GROUP_ROLE_KEYS, canManageGroup, VOLUME_TIERS, suggestPlan, communityPlan } = require("../config/groups");
 const { hasPermission } = require("../config/authorization");
 const { FACILITY_TYPES } = require("../config/facilityPresets");
-const { PAID_PLAN_KEYS, getPlan, getEffectivePlanKey } = require("../config/plans");
+const { PAID_PLAN_KEYS, PLANS, PLAN_PRICES, getPlan, getEffectivePlanKey } = require("../config/plans");
 const { assertLimit } = require("../utils/planLimits");
 const { accessTo, buildingsOf } = require("../utils/groupAccess");
 const { loadGroupOverview, sendGroupReport } = require("../utils/groupReport");
@@ -55,29 +55,36 @@ const requireManager = (req, res) => {
   return m;
 };
 
-const billingView = (group, count, trialInfo = []) => {
-  const planned = Math.max(count, Number(group.plannedCommunities) || 0, Number(group.billing?.quantity) || 0);
-  return billingViewFor(group, count, planned, trialInfo);
+/**
+ * Group billing for the billing tab: every community with its staff and plan
+ * (chosen or suggested), what the invoice is (or would be), list prices and
+ * discount tiers so the page can show the effect of a change before it's made.
+ */
+const billingView = (group, communities) => {
+  const covered = groupBilling.onGroupInvoice(communities);
+  const coveredIds = new Set(covered.map((b) => String(b._id)));
+  return {
+    status: group.billing?.status || "inactive",
+    interval: group.billing?.interval || null,
+    hasAccount: Boolean(group.billing?.stripeCustomerId),
+    plannedCommunities: Math.max(communities.length, Number(group.plannedCommunities) || 0),
+    // Card trial on the first group checkout, by interval (0 = none).
+    trialDays: { month: groupBilling.groupTrialDays(group, communities, "month"), year: groupBilling.groupTrialDays(group, communities, "year") },
+    communities: communities.map((b) => ({
+      _id: b._id,
+      name: b.name,
+      activeStaff: b.activeStaff,
+      estimatedStaff: b.estimatedStaff ?? null,
+      plan: communityPlan(b),
+      chosen: PAID_PLAN_KEYS.includes(b.groupPlan),
+      suggested: suggestPlan(Math.max(b.activeStaff || 0, b.estimatedStaff || 0)),
+      paysOnItsOwn: !coveredIds.has(String(b._id)),
+    })),
+    quote: { month: groupBilling.quoteFor(covered, "month"), year: groupBilling.quoteFor(covered, "year") },
+    plans: PAID_PLAN_KEYS.map((key) => ({ key, label: PLANS[key].label, staff: PLANS[key].staff, month: PLAN_PRICES[key].month, year: PLAN_PRICES[key].year })),
+    tiers: VOLUME_TIERS,
+  };
 };
-const billingViewFor = (group, count, planned, trialInfo) => ({
-  // Communities set up now, and the number to price by default (what they said they run).
-  communities: count,
-  plannedCommunities: planned,
-  // Card trial on the first group checkout, by interval (0 = none).
-  trialDays: { month: groupBilling.groupTrialDays(group, trialInfo, "month"), year: groupBilling.groupTrialDays(group, trialInfo, "year") },
-  plan: group.billing?.plan || null,
-  interval: group.billing?.interval || null,
-  status: group.billing?.status || "inactive",
-  hasAccount: Boolean(group.billing?.stripeCustomerId),
-  quantity: group.billing?.quantity || 0,
-  // What each plan would cost for this many buildings.
-  quotes: PAID_PLAN_KEYS.map((plan) => ({
-    plan,
-    month: groupPrice({ plan, interval: "month", buildings: planned }),
-    year: groupPrice({ plan, interval: "year", buildings: planned }),
-  })),
-  tiers: VOLUME_TIERS,
-});
 
 const LEADER_ROLES = ["owner", "administrator"];
 const roleOf = (u) => (u.roles?.length ? u.roles : [u.role]).find((r) => LEADER_ROLES.includes(r)) || null;
@@ -140,9 +147,7 @@ exports.getMine = async (req, res, next) => {
       })),
       totalBuildings: all,
       currentTenantId: req.tenantId,
-      billing: canManageGroup(m)
-        ? billingView(group, all, await Tenant.find({ groupId: m.groupId }).select("cardTrialUsedAt stripeSubscriptionId").lean())
-        : null,
+      billing: canManageGroup(m) ? billingView(group, await groupBilling.communitiesOf(m.groupId)) : null,
     });
   } catch (err) {
     next(err);
@@ -236,7 +241,12 @@ exports.addBuilding = async (req, res, next) => {
     if (!DateTime.local().setZone(timezone).isValid) return fail(res, 400, `Invalid timezone '${timezone}'`, "INVALID_TIMEZONE");
 
     const group = await Group.findById(m.groupId).lean();
-    const plan = groupBilling.buildingPlanFields(group.billing);
+    // Its plan on the group invoice: chosen, or suggested from roughly how many staff it has.
+    const estimatedStaff = Number.isFinite(Number(req.body?.estimatedStaff)) && req.body?.estimatedStaff !== "" && req.body?.estimatedStaff !== null
+      ? Math.max(0, Math.min(5000, Math.round(Number(req.body.estimatedStaff))))
+      : null;
+    const groupPlan = PAID_PLAN_KEYS.includes(req.body?.plan) ? req.body.plan : suggestPlan(estimatedStaff || 0);
+    const plan = groupBilling.buildingPlanFields(group.billing, groupPlan);
     const tenant = await Tenant.create({
       name,
       email: req.user.email || current?.email,
@@ -245,6 +255,8 @@ exports.addBuilding = async (req, res, next) => {
       termsAccepted: true,
       termsVersion: current?.termsVersion || "1.0",
       termsAcceptedAt: new Date(),
+      groupPlan,
+      estimatedStaff,
       ...(plan.billedByGroup ? plan : {}),
     });
     try {
@@ -258,7 +270,7 @@ exports.addBuilding = async (req, res, next) => {
       console.error(`Group ${m.groupId}: quantity sync failed:`, err?.message || err);
       return { synced: false, error: true };
     });
-    res.status(201).json({ building: { _id: tenant._id, name: tenant.name, facilityType: tenant.facilityType, setupDone: false }, billing: sync });
+    res.status(201).json({ building: { _id: tenant._id, name: tenant.name, facilityType: tenant.facilityType, setupDone: false, plan: groupPlan }, billing: sync });
   } catch (err) {
     next(err);
   }
@@ -269,12 +281,38 @@ exports.renameBuilding = async (req, res, next) => {
   try {
     const m = requireManager(req, res);
     if (!m) return;
-    const name = clean(req.body?.name);
-    if (!name) return fail(res, 400, "Community name is required");
     if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, "Community not found");
-    const tenant = await Tenant.findOneAndUpdate({ _id: req.params.id, groupId: m.groupId }, { $set: { name } }, { new: true }).lean();
-    if (!tenant) return fail(res, 404, "Community not found");
-    res.json({ building: { _id: tenant._id, name: tenant.name } });
+    const set = {};
+    if (req.body?.name !== undefined) {
+      const name = clean(req.body.name);
+      if (!name) return fail(res, 400, "Community name is required");
+      set.name = name;
+    }
+    if (req.body?.plan !== undefined) {
+      if (!PAID_PLAN_KEYS.includes(req.body.plan)) return fail(res, 400, `plan must be one of: ${PAID_PLAN_KEYS.join(", ")}`);
+      set.groupPlan = req.body.plan;
+    }
+    if (req.body?.estimatedStaff !== undefined) {
+      const n = Number(req.body.estimatedStaff);
+      set.estimatedStaff = req.body.estimatedStaff === null || req.body.estimatedStaff === "" || !Number.isFinite(n) ? null : Math.max(0, Math.min(5000, Math.round(n)));
+    }
+    if (!Object.keys(set).length) return fail(res, 400, "Nothing to change");
+    const before = await Tenant.findOne({ _id: req.params.id, groupId: m.groupId }).select("groupPlan").lean();
+    if (!before) return fail(res, 404, "Community not found");
+    const tenant = await Tenant.findOneAndUpdate({ _id: req.params.id, groupId: m.groupId }, { $set: set }, { new: true }).lean();
+    // A new plan: the invoice follows right away (prorated), and so do the community's limits.
+    let billing = null;
+    if (set.groupPlan && set.groupPlan !== before.groupPlan) {
+      try {
+        billing = await groupBilling.syncGroupBilling(m.groupId);
+      } catch (err) {
+        // The invoice couldn't follow: put the plan back so what they pay and what they get match.
+        console.error(`Group ${m.groupId}: plan change sync failed:`, err?.message || err);
+        await Tenant.updateOne({ _id: tenant._id }, { $set: { groupPlan: before.groupPlan ?? null } });
+        return fail(res, 502, "Couldn't update the group's invoice, so the plan wasn't changed. Try again in a minute.");
+      }
+    }
+    res.json({ building: { _id: tenant._id, name: tenant.name, plan: tenant.groupPlan, estimatedStaff: tenant.estimatedStaff ?? null }, billing });
   } catch (err) {
     next(err);
   }
@@ -657,10 +695,8 @@ exports.billingCheckout = async (req, res, next) => {
     if (!m) return;
     const group = await Group.findById(m.groupId).lean();
     const out = await groupBilling.createGroupCheckout(group, {
-      plan: req.body?.plan,
       interval: req.body?.interval || "month",
       email: req.user.email,
-      communities: req.body?.communities,
     });
     res.json(out);
   } catch (err) {

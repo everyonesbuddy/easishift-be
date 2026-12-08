@@ -1506,7 +1506,8 @@ test("playbook v22: the flat deal says monthly or yearly; a percentage deal is a
     HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 21 } } : null);
     HqSync.updateOne = async () => ({});
     HqPlaybookPlay.find = () => q([{ _id: "r", seedKey: "referral-partners", scripts }]);
-    HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = u.$set);
+    // Only this play's changes (v35 also turns the Facebook page back on).
+    HqPlaybookPlay.updateOne = async (f, u) => u.$set && f._id === "r" && (set = u.$set);
     try {
       await require("../controllers/hqPlaybookController").ensureSeeded();
     } finally {

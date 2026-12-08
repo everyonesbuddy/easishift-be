@@ -81,6 +81,8 @@ const ROUTES = [
   ["post", "/groups/float/willing", "Groups", "Mark a staff member as willing (or not) to pick up shifts at sister communities", { body: { staffId: "665f1c2e9b1e8a0012345679", willing: true } }],
   ["post", "/groups/copy-settings", "Groups", "Copy one community's setup to others: roles_shifts (roles, areas, shift times, certifications, rules), weekly_needs (staffing template), labor (pay rates, overtime multiplier, staffing target)", { body: { fromTenantId: "665f1c2e9b1e8a0012345678", toTenantIds: ["665f1c2e9b1e8a0012345679"], parts: ["roles_shifts", "weekly_needs", "labor"] } }],
   ["post", "/groups/billing/checkout", "Groups", "One invoice for the whole group: Stripe Checkout with a line per plan, each community on its own plan (from PATCH /groups/buildings/{id}, or suggested from its staff), less the volume discount for the group's total (5% from 3, 10% from 6, 15% from 11). First checkout gets the card trial (7 days monthly, 30 yearly)", { body: { interval: "month" } }],
+  ["get", "/groups/billing/move-preview", "Groups", "For a community that pays on its own: what its subscription becomes as the group's invoice (same card, same billing date, same monthly or yearly; every community on its plan; difference prorated on the next invoice)", { query: ["tenantId"] }],
+  ["post", "/groups/billing/move", "Groups", "Move a community that pays on its own onto the group's invoice: its own Stripe subscription becomes the group's. No new trial. If Stripe fails, nothing changes", { body: { tenantId: "665f1c2e9b1e8a0012345678" } }],
   ["post", "/groups/billing/portal", "Groups", "Stripe's page for the group's card and invoices"],
 
   // ── Settings ──────────────────────────────────────────────────────────────

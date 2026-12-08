@@ -260,3 +260,109 @@ test("changing the invoice: quantities move, a new plan is added, an empty plan 
   ]);
   assert.deepEqual(itemChanges(current, [{ plan: "starter", quantity: 2, each: 47500 }, { plan: "growth", quantity: 1, each: 76000 }]), [], "nothing to change");
 });
+
+test("moving a community that pays on its own onto the group invoice", () => {
+  const { adoptionPlan, adoptionBlocker } = require("../utils/groupBilling");
+  const sc = { _id: "sc", name: "Silver Comet", plan: "growth", subscriptionStatus: "active", stripeSubscriptionId: "sub_sc", billedByGroup: false };
+  const buildings = [sc, { _id: "a", name: "A", estimatedStaff: 40 }, { _id: "b", name: "B", estimatedStaff: 140 }, { _id: "c", name: "C", activeStaff: 70 }];
+  // Silver Comet keeps Growth; the others get the plan for their staff; 4 communities = 5% off.
+  const q = adoptionPlan({ community: sc, buildings, interval: "month" });
+  assert.deepEqual(q.lines.map((l) => [l.plan, l.quantity, l.each]), [["starter", 1, 47500], ["growth", 2, 76000], ["premium", 1, 95000]]);
+  assert.equal(q.total, 294500);
+
+  assert.equal(adoptionBlocker({ group: { billing: {} }, community: sc, buildings }), null);
+  assert.match(adoptionBlocker({ group: { billing: {} }, community: { ...sc, stripeSubscriptionId: null }, buildings }), /doesn't pay on its own/);
+  assert.match(adoptionBlocker({ group: { billing: { stripeSubscriptionId: "sub_g", status: "active" } }, community: sc, buildings }), /already has an invoice/);
+  const two = [...buildings, { _id: "d", name: "Dover", stripeSubscriptionId: "sub_d", subscriptionStatus: "active" }];
+  assert.match(adoptionBlocker({ group: { billing: {} }, community: sc, buildings: two }), /Dover also pays/);
+});
+
+test("moving Silver Comet: its own subscription becomes the group's, same customer, schedule released, no trial", async () => {
+  const gb = require("../utils/groupBilling");
+  const Group = require("../models/groupModel");
+  const Tenant = require("../models/tenantModel");
+  const User = require("../models/userModel");
+  const s = gb._stripe;
+  const saved = {
+    stripe: { r: s.subscriptions.retrieve, u: s.subscriptions.update, p: s.prices.create, rel: s.subscriptionSchedules.release },
+    t: { find: Tenant.find, findById: Tenant.findById, updateOne: Tenant.updateOne },
+    g: { updateOne: Group.updateOne, findByIdAndUpdate: Group.findByIdAndUpdate },
+    u: { aggregate: User.aggregate },
+  };
+  const q = (v) => ({ select() { return this; }, sort() { return this; }, lean: async () => v });
+  const calls = [];
+  const sc = { _id: "sc", name: "Silver Comet", groupId: "g1", plan: "growth", subscriptionStatus: "active", stripeSubscriptionId: "sub_sc", stripeCustomerId: "cus_sc", billedByGroup: false };
+  const others = [{ _id: "a", name: "Aspen", groupId: "g1", estimatedStaff: 40 }, { _id: "b", name: "Birch", groupId: "g1", estimatedStaff: 140 }];
+  Tenant.find = () => q([sc, ...others]);
+  Tenant.findById = () => q(sc);
+  Tenant.updateOne = async (f, u) => calls.push(["tenant", f._id, u.$set]);
+  User.aggregate = async () => [{ _id: "sc", n: 92 }];
+  Group.updateOne = async (f, u) => calls.push(["group", u.$set]);
+  Group.findByIdAndUpdate = async (id, u) => ({ _id: id, billing: { status: u.$set["billing.status"], interval: "month" } });
+  s.subscriptions.retrieve = async () => ({
+    id: "sub_sc", customer: "cus_sc", status: "active", schedule: "sub_sched_1", current_period_end: 1797292800,
+    items: { data: [{ id: "si_old", quantity: 1, price: { id: "price_old", unit_amount: 80000, recurring: { interval: "month" } } }] },
+  });
+  s.subscriptionSchedules.release = async (id) => calls.push(["release", id]);
+  s.prices.create = async (p) => ({ id: `price_${p.product_data.metadata.plan}` });
+  s.subscriptions.update = async (id, body) => {
+    calls.push(["update", id, body]);
+    return { id, status: "active", metadata: body.metadata, items: { data: body.items.filter((i) => i.price).map((i, k) => ({ id: `si_${k}`, quantity: i.quantity, price: { id: i.price, unit_amount: 1, recurring: { interval: "month" }, product: { metadata: { plan: i.price.replace("price_", "") } } } })) } };
+  };
+  try {
+    const out = await gb.adoptSubscription({ _id: "g1", billing: {} }, "sc");
+    assert.equal(out.moved, true);
+    // Silver Comet keeps Growth; Aspen Starter, Birch Premium; 3 communities = 5% off.
+    assert.deepEqual(out.next.lines.map((l) => [l.plan, l.quantity, l.each]), [["starter", 1, 47500], ["growth", 1, 76000], ["premium", 1, 95000]]);
+    const order = calls.map((c) => c[0]);
+    assert.ok(order.indexOf("release") < order.indexOf("update"), "schedule released before changing the subscription");
+    const routed = calls.find((c) => c[0] === "group");
+    assert.equal(routed[1]["billing.stripeSubscriptionId"], "sub_sc");
+    assert.equal(routed[1]["billing.stripeCustomerId"], "cus_sc", "same customer, same card");
+    assert.ok(routed[1]["billing.trialUsedAt"], "no new trial for a group that moved");
+    assert.ok(order.indexOf("group") < order.indexOf("update"), "webhooks go to the group before Stripe changes");
+    const update = calls.find((c) => c[0] === "update")[2];
+    assert.deepEqual(update.items[0], { id: "si_old", deleted: true });
+    assert.equal(update.proration_behavior, "create_prorations");
+    assert.equal(update.metadata.groupId, "g1");
+    assert.equal(update.metadata.tenantId, "", "no longer the community's own subscription");
+  } finally {
+    Object.assign(s.subscriptions, { retrieve: saved.stripe.r, update: saved.stripe.u });
+    s.prices.create = saved.stripe.p;
+    s.subscriptionSchedules.release = saved.stripe.rel;
+    Object.assign(Tenant, saved.t);
+    Object.assign(Group, saved.g);
+    Object.assign(User, saved.u);
+  }
+});
+
+test("moving: if Stripe fails, the community keeps paying on its own", async () => {
+  const gb = require("../utils/groupBilling");
+  const Group = require("../models/groupModel");
+  const Tenant = require("../models/tenantModel");
+  const User = require("../models/userModel");
+  const s = gb._stripe;
+  const saved = { r: s.subscriptions.retrieve, u: s.subscriptions.update, p: s.prices.create, t: { find: Tenant.find, findById: Tenant.findById, updateOne: Tenant.updateOne }, g: Group.updateOne, a: User.aggregate };
+  const q = (v) => ({ select() { return this; }, sort() { return this; }, lean: async () => v });
+  const sc = { _id: "sc", name: "Silver Comet", groupId: "g1", plan: "growth", subscriptionStatus: "active", stripeSubscriptionId: "sub_sc", billedByGroup: false };
+  const last = {};
+  Tenant.find = () => q([sc]);
+  Tenant.findById = () => q(sc);
+  Tenant.updateOne = async (f, u) => { last.tenant = u.$set; };
+  User.aggregate = async () => [];
+  Group.updateOne = async (f, u) => { last.group = u.$set; };
+  s.subscriptions.retrieve = async () => ({ id: "sub_sc", status: "active", items: { data: [{ id: "si_old", quantity: 1, price: { unit_amount: 80000, recurring: { interval: "month" } } }] } });
+  s.prices.create = async () => ({ id: "price_x" });
+  s.subscriptions.update = async () => { throw new Error("card declined"); };
+  try {
+    await assert.rejects(gb.adoptSubscription({ _id: "g1", billing: { status: "inactive" } }, "sc"), /card declined/);
+    assert.deepEqual(last.tenant, { stripeSubscriptionId: "sub_sc", billedByGroup: false });
+    assert.deepEqual(last.group, { billing: { status: "inactive" } });
+  } finally {
+    Object.assign(s.subscriptions, { retrieve: saved.r, update: saved.u });
+    s.prices.create = saved.p;
+    Object.assign(Tenant, saved.t);
+    Group.updateOne = saved.g;
+    User.aggregate = saved.a;
+  }
+});

@@ -167,7 +167,7 @@ async function createGroupCheckout(group, { interval = "month", email }) {
   if (own.length) {
     throw httpError(
       409,
-      `${own.map((b) => b.name).join(", ")} already pay${own.length === 1 ? "s" : ""} on ${own.length === 1 ? "its" : "their"} own. Contact us and we'll move ${own.length === 1 ? "it" : "them"} onto the group invoice.`,
+      `${own.map((b) => b.name).join(", ")} already pay${own.length === 1 ? "s" : ""} on ${own.length === 1 ? "its" : "their"} own. Move ${own.length === 1 ? "it" : "them"} onto the group invoice first (Billing: "Move to group invoice").`,
       "BUILDING_PAYS_SEPARATELY",
     );
   }
@@ -290,6 +290,132 @@ async function syncGroupBilling(groupId) {
   return { synced: true, quote };
 }
 
+/**
+ * Moves a community that already pays on its own onto the group's invoice,
+ * by turning its own Stripe subscription into the group's (pure part: what
+ * the new subscription lines are). Every community in the group is included,
+ * at its plan, on the interval the subscription already has.
+ */
+function adoptionPlan({ community, buildings, interval }) {
+  const plans = buildings.map((b) => (String(b._id) === String(community._id) && !PAID_PLAN_KEYS.includes(b.groupPlan) && PAID_PLAN_KEYS.includes(community.plan) ? community.plan : communityPlan(b)));
+  return priceGroupPlans({ plans, interval });
+}
+
+/** Why this community can't be moved now, or null (pure). */
+function adoptionBlocker({ group, community, buildings }) {
+  if (!community?.stripeSubscriptionId || community.billedByGroup || !PAID_STATUSES.includes(community.subscriptionStatus)) {
+    return "This community doesn't pay on its own";
+  }
+  if (group.billing?.stripeSubscriptionId && PAID_STATUSES.includes(group.billing.status)) {
+    return "The group already has an invoice. Contact us to fold this community into it";
+  }
+  const others = ownSubscriptions(buildings).filter((b) => String(b._id) !== String(community._id));
+  if (others.length) return `${others.map((b) => b.name).join(", ")} also pay${others.length === 1 ? "s" : ""} on ${others.length === 1 ? "its" : "their"} own. Contact us to move more than one`;
+  return null;
+}
+
+/**
+ * What moving looks like, for the confirm step: the community's current
+ * subscription, and the group invoice it becomes (same card, same billing
+ * date, same monthly or yearly).
+ */
+async function previewAdoption(group, tenantId) {
+  const buildings = await communitiesOf(group._id);
+  const community = buildings.find((b) => String(b._id) === String(tenantId));
+  if (!community) throw httpError(404, "Community not found");
+  const full = await Tenant.findById(tenantId).select("plan billingInterval subscriptionStatus stripeSubscriptionId stripeCustomerId billedByGroup").lean();
+  const merged = { ...community, ...full };
+  const blocker = adoptionBlocker({ group, community: merged, buildings: buildings.map((b) => (String(b._id) === String(tenantId) ? merged : b)) });
+  if (blocker) throw httpError(409, blocker, "CANT_MOVE");
+  const subscription = await retrieveSubscription(merged.stripeSubscriptionId);
+  const item = subscription.items?.data?.[0];
+  const interval = item?.price?.recurring?.interval === "year" ? "year" : "month";
+  const currentAmount = (subscription.items?.data || []).reduce((a, it) => a + (it.price?.unit_amount || 0) * (it.quantity || 1), 0);
+  const quote = adoptionPlan({ community: merged, buildings, interval });
+  const periodEnd = subscription.current_period_end || item?.current_period_end || null;
+  return {
+    community: { _id: merged._id, name: merged.name, plan: merged.plan },
+    interval,
+    current: { amount: currentAmount, status: subscription.status },
+    next: quote,
+    nextBillingDate: periodEnd ? new Date(periodEnd * 1000).toISOString() : null,
+    subscription,
+    merged,
+    buildings,
+  };
+}
+
+/**
+ * Moves it: the community's own subscription becomes the group's. Same
+ * Stripe customer and card, same billing date; its lines become one per
+ * plan for every community in the group. The difference for the rest of the
+ * period is added to the next invoice (prorated). No new trial.
+ */
+async function adoptSubscription(group, tenantId) {
+  const p = await previewAdoption(group, tenantId);
+  const { subscription, merged, interval } = p;
+  const groupId = group._id;
+
+  // Its plan carries over as its plan in the group (unless one was chosen).
+  if (!PAID_PLAN_KEYS.includes(merged.groupPlan) && PAID_PLAN_KEYS.includes(merged.plan)) {
+    await Tenant.updateOne({ _id: merged._id }, { $set: { groupPlan: merged.plan } });
+  }
+  await fixPlans(p.buildings.filter((b) => String(b._id) !== String(merged._id)));
+
+  // A subscription run by a Stripe schedule (e.g. one started on a set date)
+  // can't have its lines changed directly: release it; the subscription stays.
+  if (subscription.schedule) {
+    await stripe.subscriptionSchedules.release(typeof subscription.schedule === "string" ? subscription.schedule : subscription.schedule.id);
+  }
+
+  // Route this subscription's webhooks to the group before changing it.
+  const before = { billing: group.billing ? JSON.parse(JSON.stringify(group.billing)) : {} };
+  await Group.updateOne(
+    { _id: groupId },
+    {
+      $set: {
+        "billing.stripeSubscriptionId": subscription.id,
+        "billing.stripeCustomerId": merged.stripeCustomerId || subscription.customer || null,
+        "billing.interval": interval,
+        "billing.status": subscription.status,
+        "billing.trialUsedAt": group.billing?.trialUsedAt || new Date(), // moved, not new: no group trial
+      },
+    },
+  );
+  await Tenant.updateOne({ _id: merged._id }, { $set: { stripeSubscriptionId: null, stripePriceId: null, billedByGroup: true } });
+
+  try {
+    const priceIds = {};
+    for (const line of p.next.lines) {
+      const price = await stripe.prices.create({
+        currency: "usd",
+        unit_amount: line.each,
+        recurring: { interval },
+        product_data: { name: productName(line.plan), metadata: { plan: line.plan } },
+        metadata: { plan: line.plan, perCommunity: "true" },
+      });
+      priceIds[line.plan] = price.id;
+    }
+    const items = [
+      ...(subscription.items?.data || []).map((it) => ({ id: it.id, deleted: true })),
+      ...p.next.lines.map((l) => ({ price: priceIds[l.plan], quantity: l.quantity })),
+    ];
+    const updated = await stripe.subscriptions.update(subscription.id, {
+      items,
+      proration_behavior: "create_prorations",
+      metadata: { groupId: String(groupId), interval, tenantId: "", plan: "" },
+      expand: ["items.data.price.product"],
+    });
+    await saveGroupBilling(groupId, billingFromSubscription(updated, { interval }));
+    return { moved: true, community: p.community, next: p.next, nextBillingDate: p.nextBillingDate };
+  } catch (err) {
+    // Put everything back the way it was: the community keeps paying on its own.
+    await Group.updateOne({ _id: groupId }, { $set: { billing: before.billing } });
+    await Tenant.updateOne({ _id: merged._id }, { $set: { stripeSubscriptionId: subscription.id, billedByGroup: false } });
+    throw err;
+  }
+}
+
 /** Stripe's billing portal for the group's customer. */
 async function groupPortal(group) {
   if (!group.billing?.stripeCustomerId) throw httpError(400, "The group has no billing account yet");
@@ -318,4 +444,9 @@ module.exports = {
   // Old name, still used when a community is added.
   syncGroupQuantity: syncGroupBilling,
   groupPortal,
+  adoptionPlan,
+  adoptionBlocker,
+  previewAdoption,
+  adoptSubscription,
+  _stripe: stripe, // tests stub its calls
 };

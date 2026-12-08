@@ -705,6 +705,41 @@ exports.billingCheckout = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /groups/billing/move-preview?tenantId=
+ * A community that pays on its own: what its subscription becomes as the
+ * group's invoice (same card and billing date, every community on its plan).
+ */
+exports.moveBillingPreview = async (req, res, next) => {
+  try {
+    const m = requireManager(req, res);
+    if (!m) return;
+    if (!mongoose.isValidObjectId(req.query.tenantId)) return fail(res, 400, "tenantId is required");
+    const group = await Group.findById(m.groupId).lean();
+    const p = await groupBilling.previewAdoption(group, req.query.tenantId);
+    res.json({ community: p.community, interval: p.interval, current: p.current, next: p.next, nextBillingDate: p.nextBillingDate });
+  } catch (err) {
+    if (err.statusCode) return fail(res, err.statusCode, err.message, err.errorCode);
+    next(err);
+  }
+};
+
+/** POST /groups/billing/move { tenantId } — move it onto the group's invoice. */
+exports.moveBilling = async (req, res, next) => {
+  try {
+    const m = requireManager(req, res);
+    if (!m) return;
+    const tenantId = String(req.body?.tenantId || "");
+    if (!mongoose.isValidObjectId(tenantId)) return fail(res, 400, "tenantId is required");
+    const group = await Group.findById(m.groupId).lean();
+    res.json(await groupBilling.adoptSubscription(group, tenantId));
+  } catch (err) {
+    if (err.statusCode) return fail(res, err.statusCode, err.message, err.errorCode);
+    console.error("Moving a community onto the group invoice failed:", err?.message || err);
+    return fail(res, 502, "Couldn't move it onto the group invoice. Nothing changed: it still pays on its own. Try again, or contact us.");
+  }
+};
+
 /** POST /groups/billing/portal — Stripe's page for cards and invoices. */
 exports.billingPortal = async (req, res, next) => {
   try {

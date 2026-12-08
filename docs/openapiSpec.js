@@ -61,6 +61,27 @@ const ROUTES = [
   ["post", "/members/{id}/staff-profile", "Members", "Also put this member on the schedule (creates their staff contact)", { body: { role: "lpn", userPhone: "5551234567", userPhoneCountryCode: "+1" } }],
   ["delete", "/members/{id}", "Members", "Remove"],
 
+  // ── Groups (several buildings, one company) ───────────────────────────────
+  ["get", "/groups/me", "Groups", "My group, my group role and the communities I can open (group: null when this community isn't in a group; canCreate says whether I can start one)"],
+  ["post", "/groups", "Groups", "Make this community the first of a new group, with me as group owner", { body: { name: "Magnolia Senior Living", title: "COO" } }],
+  ["patch", "/groups", "Groups", "Rename the group or turn the Monday group email on/off (group owners and admins)", { body: { name: "Magnolia Senior Living", mondayReport: true } }],
+  ["post", "/groups/switch", "Groups", "Open another community of my group (new session cookie for that community)", { body: { tenantId: "665f1c2e9b1e8a0012345678" } }],
+  ["get", "/groups/overview", "Groups", "Group dashboard: every community's day (spots, call-outs), open spots in the next 2 days, overtime coming, hours per resident day vs target, labor cost (not for group viewers), next week sent or not, certifications; totals and a needs-attention list"],
+  ["post", "/groups/report/send", "Groups", "Send the Monday group email now, to me"],
+  ["post", "/groups/buildings", "Groups", "Add a new community to the group (starts empty and goes through setup; on the group invoice if the group pays)", { body: { name: "Oak Hill", facilityType: "skilled_nursing", timezone: "America/New_York" } }],
+  ["patch", "/groups/buildings/{id}", "Groups", "Rename a community of the group", { body: { name: "Oak Hill Health & Rehab" } }],
+  ["get", "/groups/members", "Groups", "Group people (owner, admins, regionals, viewers) and the communities each covers"],
+  ["post", "/groups/members", "Groups", "Add someone at the group level (role: group_admin | regional | group_viewer; tenantIds limits a regional or viewer to some communities, empty = all). New people get an email to set their password", { body: { name: "Dana Ortiz", email: "dana@example.com", role: "regional", title: "Regional Director", tenantIds: ["665f1c2e9b1e8a0012345678"] } }],
+  ["patch", "/groups/members/{id}", "Groups", "Change a group person's role, title or communities", { body: { role: "group_viewer", tenantIds: [] } }],
+  ["delete", "/groups/members/{id}", "Groups", "Remove someone's group role (a group-only account is archived)"],
+  ["get", "/groups/float/candidates", "Groups", "Float pool: staff at the group's other communities who said they'll float and could take this open spot (role, certifications, no clash anywhere in the group, hours this week across every community, overtime if assigned)", { query: ["coverageId"] }],
+  ["post", "/groups/float/assign", "Groups", "Put a sister community's staff member on an open spot here (uses or makes their contact here; added as not sent yet, like any shift added to a sent week)", { body: { coverageId: "665f1c2e9b1e8a0012345678", staffId: "665f1c2e9b1e8a0012345679" } }],
+  ["get", "/groups/float/pool", "Groups", "Staff in my communities and whether each will float"],
+  ["post", "/groups/float/willing", "Groups", "Mark a staff member as willing (or not) to pick up shifts at sister communities", { body: { staffId: "665f1c2e9b1e8a0012345679", willing: true } }],
+  ["post", "/groups/copy-settings", "Groups", "Copy one community's setup to others: roles_shifts (roles, areas, shift times, certifications, rules), weekly_needs (staffing template), labor (pay rates, overtime multiplier, staffing target)", { body: { fromTenantId: "665f1c2e9b1e8a0012345678", toTenantIds: ["665f1c2e9b1e8a0012345679"], parts: ["roles_shifts", "weekly_needs", "labor"] } }],
+  ["post", "/groups/billing/checkout", "Groups", "One invoice for the whole group: Stripe Checkout priced per community (volume discount from 3 communities)", { body: { plan: "growth", interval: "month" } }],
+  ["post", "/groups/billing/portal", "Groups", "Stripe's page for the group's card and invoices"],
+
   // ── Settings ──────────────────────────────────────────────────────────────
   ["get", "/facility-preferences", "Settings", "Facility settings (timezone, roles, shift times, rules)"],
   ["post", "/facility-preferences", "Settings", "Update facility settings", { body: { facilityTimezone: "America/New_York", weekStartsOn: 0, roleFamilies: ["cna", "lpn", "rn"], roleWeekStarts: [{ roles: ["cook", "server"], weekStartsOn: 4 }] } }],

@@ -28,6 +28,7 @@ const {
   inPostTrialGrace,
 } = require("../config/plans");
 const { getUsage } = require("../utils/planLimits");
+const { landingTenantId } = require("../utils/groupAccess");
 const {
   hashToken,
   issuePasswordLink,
@@ -292,12 +293,15 @@ exports.loginStaff = async (req, res, next) => {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return res.status(401).json({ message: "Invalid credentials" });
 
-    const tenant = await Tenant.findById(user.tenantId)
+    // Usually their own building; a group-level account may land elsewhere.
+    const tenantId = await landingTenantId(user);
+    if (!tenantId) return res.status(401).json({ message: "Invalid credentials" });
+    const tenant = await Tenant.findById(tenantId)
       .select(BRANDING_SELECT)
       .lean();
 
     const roles = getUserRoles(user);
-    const token = signToken(user._id, roles, user.tenantId);
+    const token = signToken(user._id, roles, tenantId);
     user.passwordHash = undefined;
     markSeen(user);
     sendTokenResponse(res, token, {
@@ -548,7 +552,11 @@ exports.getMe = async (req, res, next) => {
         name: tenant.name,
         facilityType: tenant.facilityType,
         setupCompletedAt: tenant.setupCompletedAt,
+        groupId: tenant.groupId || null,
+        billedByGroup: Boolean(tenant.billedByGroup),
       },
+      // Set when this person has a group role (COO, regional, ...).
+      groupRole: req.groupMember?.role || null,
       plan: describePlan(getEffectivePlanKey(tenant)),
       paidPlan: tenant.plan,
       subscriptionStatus: tenant.subscriptionStatus,
@@ -647,3 +655,8 @@ exports.checkReferralCode = async (req, res, next) => {
     next(err);
   }
 };
+
+// For opening another building of the same group (controllers/groupController.js).
+exports.signToken = signToken;
+exports.sendTokenResponse = sendTokenResponse;
+exports.getUserResponse = getUserResponse;

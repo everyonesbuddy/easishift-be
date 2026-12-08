@@ -25,6 +25,26 @@ const SYSTEM_ROLE_PERMISSIONS = Object.freeze({
     "labor.view",
     "labor.census",
   ],
+  // Regional director (only through a group role): runs the schedule, staff
+  // and labor in their buildings, including labor costs, but not billing or
+  // building settings.
+  regional: [
+    "schedule.view",
+    "schedule.manage",
+    "coverage.view",
+    "coverage.manage",
+    "staff.view",
+    "staff.manage",
+    "staff.reset_password",
+    "timeoff.review",
+    "messages.manage",
+    "facility_preferences.view",
+    "facility_preferences.manage",
+    "labor.view",
+    "labor.costs",
+    "labor.manage",
+    "labor.census",
+  ],
   // Read-only access to the schedule (e.g. a DON). Free on every plan.
   viewer: [
     "schedule.view",

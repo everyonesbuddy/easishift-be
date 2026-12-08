@@ -99,6 +99,23 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Float pool (groups): this staff contact will pick up shifts at the
+    // group's other communities. Set by a scheduler after asking them.
+    float: {
+      willing: { type: Boolean, default: false },
+      setAt: { type: Date, default: null },
+    },
+    // A contact made when someone from a sister community floats here:
+    // who they are at home, and which community that is.
+    floatOf: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    floatHomeTenantId: { type: mongoose.Schema.Types.ObjectId, ref: "Tenant", default: null },
+    // A group-level account (e.g. a COO added under Group people) with no
+    // role of its own in its home building: it gets in through its group
+    // role, and isn't listed under that building's Schedulers & viewers.
+    groupOnly: {
+      type: Boolean,
+      default: false,
+    },
     status: {
       type: String,
       enum: ["active", "archived"],

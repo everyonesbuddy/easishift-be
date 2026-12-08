@@ -62,6 +62,22 @@ const tenantSchema = new mongoose.Schema(
     },
 
     /**
+     * GROUP
+     * The group (company) this building belongs to, if any. billedByGroup:
+     * the plan fields below are copied from the group's subscription.
+     */
+    groupId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Group",
+      default: null,
+      index: true,
+    },
+    billedByGroup: {
+      type: Boolean,
+      default: false,
+    },
+
+    /**
      * TERMS AND CONDITIONS
      * Captures whether tenant accepted terms and which version.
      */

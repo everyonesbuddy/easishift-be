@@ -14,6 +14,7 @@ const { sendMorningSummaries } = require("./utils/morningSummaryJobs");
 const { sendNextWaves } = require("./utils/callouts");
 const { closeOutPastShifts } = require("./utils/closeOutShifts");
 const { sendWeeklyLaborReports } = require("./utils/laborReportJobs");
+const { sendWeeklyGroupReports } = require("./utils/groupReport");
 
 // Routers
 const tenantRouter = require("./routes/tenantRoutes");
@@ -31,6 +32,7 @@ const stripeRoutes = require("./routes/stripeRoutes");
 const billingRoutes = require("./routes/billingRoutes");
 const staffRoutes = require("./routes/staffRoutes");
 const memberRoutes = require("./routes/memberRoutes");
+const groupRoutes = require("./routes/groupRoutes");
 const setupRoutes = require("./routes/setupRoutes");
 const staffingTemplateRoutes = require("./routes/staffingTemplateRoutes");
 const weekRoutes = require("./routes/weekRoutes");
@@ -142,6 +144,16 @@ cron.schedule("20 * * * *", async () => {
   }
 });
 
+// ✅ Cron job: Monday group email (hourly at :25; sends at 7 a.m. local on Mondays)
+cron.schedule("25 * * * *", async () => {
+  try {
+    const { sent } = await sendWeeklyGroupReports();
+    if (sent) console.log(`🏢 Sent ${sent} Monday group report(s)`);
+  } catch (err) {
+    console.error("🚫 Error sending group reports:", err);
+  }
+});
+
 // ✅ Cron job: shift reminders (hourly, at :05)
 cron.schedule("5 * * * *", async () => {
   try {
@@ -228,6 +240,7 @@ app.use("/api/v1/stripe", stripeRoutes);
 app.use("/api/v1/billing", billingRoutes);
 app.use("/api/v1/staff", staffRoutes);
 app.use("/api/v1/members", memberRoutes);
+app.use("/api/v1/groups", groupRoutes);
 app.use("/api/v1/setup", setupRoutes);
 app.use("/api/v1/staffing-template", staffingTemplateRoutes);
 app.use("/api/v1/weeks", weekRoutes);

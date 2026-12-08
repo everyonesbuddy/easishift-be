@@ -80,7 +80,7 @@ const ROUTES = [
   ["get", "/groups/float/pool", "Groups", "Staff in my communities and whether each will float"],
   ["post", "/groups/float/willing", "Groups", "Mark a staff member as willing (or not) to pick up shifts at sister communities", { body: { staffId: "665f1c2e9b1e8a0012345679", willing: true } }],
   ["post", "/groups/copy-settings", "Groups", "Copy one community's setup to others: roles_shifts (roles, areas, shift times, certifications, rules), weekly_needs (staffing template), labor (pay rates, overtime multiplier, staffing target)", { body: { fromTenantId: "665f1c2e9b1e8a0012345678", toTenantIds: ["665f1c2e9b1e8a0012345679"], parts: ["roles_shifts", "weekly_needs", "labor"] } }],
-  ["post", "/groups/billing/checkout", "Groups", "One invoice for the whole group: Stripe Checkout priced per community (volume discount from 3 communities)", { body: { plan: "growth", interval: "month" } }],
+  ["post", "/groups/billing/checkout", "Groups", "One invoice for the whole group: Stripe Checkout priced per community (volume discount from 3 communities). communities: how many to pay for (at least the number in the group; adding more later raises it). First checkout gets the card trial (7 days monthly, 30 yearly)", { body: { plan: "growth", interval: "month", communities: 6 } }],
   ["post", "/groups/billing/portal", "Groups", "Stripe's page for the group's card and invoices"],
 
   // ── Settings ──────────────────────────────────────────────────────────────

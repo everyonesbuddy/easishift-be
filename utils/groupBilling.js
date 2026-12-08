@@ -7,7 +7,7 @@
 const Stripe = require("stripe");
 const Group = require("../models/groupModel");
 const Tenant = require("../models/tenantModel");
-const { PLANS, PAID_PLAN_KEYS, PAID_STATUSES } = require("../config/plans");
+const { PLANS, PAID_PLAN_KEYS, PAID_STATUSES, CHECKOUT_TRIAL_DAYS } = require("../config/plans");
 const { groupPrice } = require("../config/groups");
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY || "sk_test_dummy_key");
@@ -38,10 +38,24 @@ async function applyGroupPlan(group) {
 const ownSubscriptions = (buildings) =>
   buildings.filter((b) => !b.billedByGroup && b.stripeSubscriptionId && PAID_STATUSES.includes(b.subscriptionStatus));
 
+/**
+ * Card trial on the group's first checkout: 7 days monthly, 30 yearly, the
+ * same as a single community. Not after a group subscription, or when one of
+ * its communities already paid or trialed through Stripe.
+ */
+function groupTrialDays(group, buildings, interval) {
+  if (group.billing?.trialUsedAt || group.billing?.stripeSubscriptionId || group.billing?.stripeCustomerId) return 0;
+  if (buildings.some((b) => b.cardTrialUsedAt || b.stripeSubscriptionId)) return 0;
+  return CHECKOUT_TRIAL_DAYS[interval] || 0;
+}
+
+/** How many communities to pay for: what they ask, never fewer than the group has. */
+const communitiesToBill = (asked, have) => Math.min(500, Math.max(1, have, Number.isInteger(Number(asked)) ? Number(asked) : 0));
+
 /** Stripe Checkout for the whole group. */
-async function createGroupCheckout(group, { plan, interval = "month", email }) {
-  const buildings = await Tenant.find({ groupId: group._id }).select("name billedByGroup stripeSubscriptionId subscriptionStatus").lean();
-  const quote = groupPrice({ plan, interval, buildings: buildings.length });
+async function createGroupCheckout(group, { plan, interval = "month", email, communities }) {
+  const buildings = await Tenant.find({ groupId: group._id }).select("name billedByGroup stripeSubscriptionId subscriptionStatus cardTrialUsedAt").lean();
+  const quote = groupPrice({ plan, interval, buildings: communitiesToBill(communities, buildings.length) });
   if (!quote) {
     const err = new Error(`plan must be one of: ${PAID_PLAN_KEYS.join(", ")}; interval month or year`);
     err.statusCode = 400;
@@ -56,7 +70,8 @@ async function createGroupCheckout(group, { plan, interval = "month", email }) {
     err.errorCode = "BUILDING_PAYS_SEPARATELY";
     throw err;
   }
-  const metadata = { groupId: String(group._id), plan, interval };
+  const trialDays = groupTrialDays(group, buildings, interval);
+  const metadata = { groupId: String(group._id), plan, interval, ...(trialDays ? { cardTrial: String(trialDays) } : {}) };
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [
@@ -72,11 +87,11 @@ async function createGroupCheckout(group, { plan, interval = "month", email }) {
       : email
         ? { customer_email: email }
         : {}),
-    subscription_data: { metadata },
-    success_url: `${frontendUrl()}/group?billing=success`,
-    cancel_url: `${frontendUrl()}/group?billing=cancel`,
+    subscription_data: { metadata, ...(trialDays ? { trial_period_days: trialDays } : {}) },
+    success_url: `${frontendUrl()}/group?tab=billing&billing=success`,
+    cancel_url: `${frontendUrl()}/group?tab=billing&billing=cancel`,
   });
-  return { url: session.url, quote };
+  return { url: session.url, quote, trialDays };
 }
 
 /** Billing fields from a Stripe subscription (pure). */
@@ -115,6 +130,7 @@ async function handleGroupEvent(type, object) {
       ...billingFromSubscription(subscription, object.metadata),
       stripeCustomerId: object.customer || null,
       billingEmail: object.customer_details?.email || object.customer_email || null,
+      ...(object.metadata?.cardTrial ? { trialUsedAt: new Date() } : {}),
     });
     console.log(`✅ Group ${groupId} subscribed (${object.metadata?.plan})`);
     return true;
@@ -147,6 +163,8 @@ async function syncGroupQuantity(groupId) {
   const b = group?.billing;
   if (!b?.stripeSubscriptionId || !PAID_STATUSES.includes(b.status) || !b.plan) return { synced: false };
   const count = await Tenant.countDocuments({ groupId });
+  // Paid for more than they've set up yet: nothing to change.
+  if (count <= (b.quantity || 0)) return { synced: false, reason: "within_paid" };
   const quote = groupPrice({ plan: b.plan, interval: b.interval || "month", buildings: count });
   const subscription = await stripe.subscriptions.retrieve(b.stripeSubscriptionId);
   const item = subscription.items?.data?.[0];
@@ -182,6 +200,8 @@ async function groupPortal(group) {
 }
 
 module.exports = {
+  groupTrialDays,
+  communitiesToBill,
   buildingPlanFields,
   billingFromSubscription,
   ownSubscriptions,

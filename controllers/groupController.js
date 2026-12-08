@@ -264,6 +264,8 @@ exports.getOverview = async (req, res, next) => {
         building: p.buildings[0].name,
       });
     }
+    const SEV = { high: 0, medium: 1, low: 2 };
+    overview.attention.sort((a, b) => SEV[a.severity] - SEV[b.severity] || a.building.localeCompare(b.building));
     res.json({
       ...overview,
       float: week ? { willing: week.willing, floatShifts: week.floatShifts, floatHours: week.floatHours } : null,

@@ -482,3 +482,25 @@ test("a community whose group was removed by hand is a single facility again", a
     restore();
   }
 });
+
+test("the old unique index on a workspace's email is dropped, so group communities can share one", async () => {
+  const Tenant = require("../models/tenantModel");
+  const { dropLegacyIndexes } = require("../utils/legacyIndexes");
+  const col = Tenant.collection;
+  const orig = { indexes: col.indexes, dropIndex: col.dropIndex };
+  const dropped = [];
+  try {
+    col.dropIndex = async (name) => { dropped.push(name); };
+    col.indexes = async () => [{ name: "_id_" }, { name: "email_1", key: { email: 1 }, unique: true }];
+    assert.equal(await dropLegacyIndexes(), true);
+    assert.deepEqual(dropped, ["email_1"]);
+
+    col.indexes = async () => [{ name: "_id_" }];
+    assert.equal(await dropLegacyIndexes(), false, "nothing to do once it's gone");
+    col.indexes = async () => [{ name: "email_1", key: { email: 1 } }];
+    assert.equal(await dropLegacyIndexes(), false, "a plain (non-unique) email index is left alone");
+    assert.deepEqual(dropped, ["email_1"]);
+  } finally {
+    Object.assign(col, orig);
+  }
+});

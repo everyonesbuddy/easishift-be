@@ -15,7 +15,10 @@ mongoose.set("strictQuery", true);
 
 mongoose
   .connect(process.env.DB_URL)
-  .then(() => console.log("✅ Database Connected"))
+  .then(() => {
+    console.log("✅ Database Connected");
+    return require("./utils/legacyIndexes").dropLegacyIndexes();
+  })
   .catch((err) => console.error("🚫 Database Connection Error:", err));
 
 // ✅ Start Server

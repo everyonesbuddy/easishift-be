@@ -23,7 +23,7 @@ const { hasPermission } = require("../config/authorization");
 const { FACILITY_TYPES } = require("../config/facilityPresets");
 const { PAID_PLAN_KEYS, PLANS, PLAN_PRICES, getPlan, getEffectivePlanKey } = require("../config/plans");
 const { assertLimit } = require("../utils/planLimits");
-const { accessTo, buildingsOf } = require("../utils/groupAccess");
+const { accessTo, buildingsOf, liveGroupId } = require("../utils/groupAccess");
 const { loadGroupOverview, sendGroupReport } = require("../utils/groupReport");
 const groupBilling = require("../utils/groupBilling");
 const float = require("../utils/float");
@@ -120,9 +120,10 @@ exports.getMine = async (req, res, next) => {
     const m = req.groupMember;
     if (!m) {
       const tenant = await Tenant.findById(req.tenantId).select("groupId").lean();
+      const groupId = await liveGroupId(tenant);
       return res.json({
         group: null,
-        canCreate: !tenant?.groupId && hasPermission(req.user, "tenant.settings"),
+        canCreate: !groupId && hasPermission(req.user, "tenant.settings"),
         currentTenantId: req.tenantId,
       });
     }
@@ -166,7 +167,7 @@ exports.createGroup = async (req, res, next) => {
     if (!hasPermission(req.user, "tenant.settings")) return fail(res, 403, "Only the owner or an admin can create a group");
     if (req.groupMember) return fail(res, 409, "You're already part of a group", "ALREADY_IN_GROUP");
     const tenant = await Tenant.findById(req.tenantId);
-    if (tenant.groupId) return fail(res, 409, "This community is already in a group", "ALREADY_IN_GROUP");
+    if (await liveGroupId(tenant)) return fail(res, 409, "This community is already in a group", "ALREADY_IN_GROUP");
 
     const group = await Group.create({ name, createdBy: req.user._id });
     try {
@@ -375,6 +376,89 @@ exports.inviteToBuilding = async (req, res, next) => {
     res.status(201).json({ _id: member._id, name, email, role, tenantId: tenant._id, invitePending: true, inviteSent });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ message: err.message, errorCode: err.errorCode, details: err.details });
+    next(err);
+  }
+};
+
+/**
+ * DELETE /groups/buildings/:id
+ * Takes a community out of the group (it was sold, closed or split off). It
+ * stays its own facility with everything in it; its line comes off the group
+ * invoice (prorated credit) and it's on Free until its owner or administrator
+ * picks a plan. Its own team keeps their logins; group people lose access.
+ */
+exports.removeBuilding = async (req, res, next) => {
+  try {
+    const m = requireManager(req, res);
+    if (!m) return;
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, "Community not found");
+    const out = await groupBilling.removeFromGroup(m.groupId, req.params.id);
+    const removedId = new mongoose.Types.ObjectId(req.params.id);
+    // Group people limited to just that community have nothing left in the group.
+    const onlyThere = await GroupMember.find({ groupId: m.groupId, tenantIds: [removedId] }).select("userId").lean();
+    if (onlyThere.length) {
+      await GroupMember.deleteMany({ _id: { $in: onlyThere.map((x) => x._id) } });
+      await User.updateMany({ _id: { $in: onlyThere.map((x) => x.userId) }, groupOnly: true }, { $set: { status: "archived" } });
+    }
+    await GroupMember.updateMany({ groupId: m.groupId }, { $pull: { tenantIds: removedId } });
+    // Group-only logins based in that community move to one still in the group.
+    const stay = await Tenant.findOne({ groupId: m.groupId }).sort({ createdAt: 1 }).select("_id").lean();
+    if (stay) await User.updateMany({ tenantId: removedId, groupOnly: true, status: { $ne: "archived" } }, { $set: { tenantId: stay._id } });
+    // If I was in the community I removed, my session moves to one still in the group.
+    const reopen = String(req.tenantId) === String(removedId) && stay ? String(stay._id) : null;
+    res.json({ ...out, groupPeopleRemoved: onlyThere.length, reopenTenantId: reopen });
+  } catch (err) {
+    if (err.statusCode) return fail(res, err.statusCode, err.message, err.errorCode);
+    console.error("Removing a community from its group failed:", err?.message || err);
+    return fail(res, 502, "Couldn't update the group's invoice, so the community is still in the group. Try again in a minute.");
+  }
+};
+
+/**
+ * POST /groups/close (group owner)
+ * Closes the group when one community is left: it becomes a single facility
+ * again. A paying group's subscription becomes that community's own (same
+ * card and billing date, its plan's normal price). Group-only logins are
+ * switched off; the community's own team keeps theirs.
+ */
+exports.closeGroup = async (req, res, next) => {
+  try {
+    const m = requireMember(req, res);
+    if (!m) return;
+    if (m.role !== "group_owner") return fail(res, 403, "Only the group owner can close the group");
+    const buildings = await Tenant.find({ groupId: m.groupId }).select("name groupPlan").lean();
+    if (buildings.length !== 1) {
+      return fail(res, 409, `The group still has ${buildings.length} communities. Remove all but one first (each stays its own facility).`, "MORE_THAN_ONE");
+    }
+    const last = buildings[0];
+    // Someone has to run it after: an owner or administrator of its own.
+    const leaders = await User.countDocuments({
+      tenantId: last._id,
+      loginEnabled: true,
+      groupOnly: { $ne: true },
+      status: { $ne: "archived" },
+      $or: [{ roles: { $in: ["owner", "administrator"] } }, { role: { $in: ["owner", "administrator"] } }],
+    });
+    if (!leaders) {
+      return fail(res, 409, `${last.name} has no administrator of its own. Invite one (Communities → Invite administrator) first, so someone can run it after the group closes.`, "NO_ADMIN");
+    }
+    const group = await Group.findById(m.groupId).lean();
+    let billing = { handedBack: false };
+    try {
+      billing = await groupBilling.handBackSubscription(group, last);
+    } catch (err) {
+      console.error("Closing a group: handing back the subscription failed:", err?.message || err);
+      return fail(res, 502, "Couldn't move the group's subscription back to the community, so nothing changed. Try again in a minute.");
+    }
+    const set = { groupId: null, groupPlan: null, estimatedStaff: null };
+    if (!billing.handedBack) Object.assign(set, { billedByGroup: false, ...(group.billing?.status && group.billing.status !== "inactive" ? { plan: "free", subscriptionStatus: "inactive", billingInterval: null } : {}) });
+    await Tenant.updateOne({ _id: last._id }, { $set: set });
+    const members = await GroupMember.find({ groupId: m.groupId }).select("userId").lean();
+    await User.updateMany({ _id: { $in: members.map((x) => x.userId) }, groupOnly: true }, { $set: { status: "archived" } });
+    await GroupMember.deleteMany({ groupId: m.groupId });
+    await Group.deleteOne({ _id: m.groupId });
+    res.json({ closed: true, community: { _id: last._id, name: last.name }, billing });
+  } catch (err) {
     next(err);
   }
 };

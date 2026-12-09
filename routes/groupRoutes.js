@@ -28,5 +28,7 @@ router.post("/float/willing", g.floatWilling);
 router.post("/copy-settings", g.copySettings);
 router.post("/billing/checkout", g.billingCheckout);
 router.post("/billing/portal", g.billingPortal);
+router.get("/billing/move-preview", g.moveBillingPreview);
+router.post("/billing/move", g.moveBilling);
 
 module.exports = router;

@@ -107,7 +107,7 @@ const userSchema = new mongoose.Schema(
     },
     // A contact made when someone from a sister community floats here:
     // who they are at home, and which community that is.
-    floatOf: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    floatOf: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     floatHomeTenantId: { type: mongoose.Schema.Types.ObjectId, ref: "Tenant", default: null },
     // A group-level account (e.g. a COO added under Group people) with no
     // role of its own in its home building: it gets in through its group

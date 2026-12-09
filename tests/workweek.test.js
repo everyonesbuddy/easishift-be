@@ -55,7 +55,9 @@ test("eligibility: each person's hours are summed over their own week", async ()
   const twelve = (staffId, d) => ({ staffId, startTime: at(d), endTime: new Date(at(d).getTime() + 12 * 3600e3) });
   // Coverage on Sat 11-14. Cook's week: Thu 11-12 .. Wed 11-18. CNA's: Sun 11-08 .. Sat 11-14.
   const rows = [twelve("cook1", "2026-11-09"), twelve("cook1", "2026-11-12"), twelve("cook1", "2026-11-13"), twelve("cna1", "2026-11-09"), twelve("cna1", "2026-11-12"), twelve("cna1", "2026-11-13")];
-  const orig = [Schedule.find, TimeOff.find];
+  const User = require("../models/userModel");
+  const orig = [Schedule.find, TimeOff.find, User.find];
+  User.find = () => chain([]); // nobody floating at a sister community
   let asked = null;
   Schedule.find = (q) => {
     if (q.startTime?.$gte) {
@@ -84,7 +86,7 @@ test("eligibility: each person's hours are summed over their own week", async ()
     assert.equal(asked.$gte.toISOString(), "2026-11-08T00:00:00.000Z", "one query covering both weeks");
     assert.equal(asked.$lt.toISOString(), "2026-11-19T00:00:00.000Z");
   } finally {
-    [Schedule.find, TimeOff.find] = orig;
+    [Schedule.find, TimeOff.find, User.find] = orig;
   }
 });
 

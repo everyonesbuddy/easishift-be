@@ -293,7 +293,12 @@ async function eligibleStaffForCoverage({
   }
   const queryFrom = perPersonWeeks ? new Date(Math.min(...[...rangeOf.values()].map((r) => r.start.getTime()))) : weekStart;
   const queryTo = perPersonWeeks ? new Date(Math.max(...[...rangeOf.values()].map((r) => r.end.getTime()))) : weekEnd;
-  const [overlapping, timeOff, weekSchedules] = await Promise.all([
+  // Shifts they're floating at a sister community (on their contact there)
+  // count too: no double-booking, and overtime across communities.
+  const copies = (await User.find({ floatOf: { $in: staffIds } }).select("_id floatOf").lean()).filter((c) => c.floatOf);
+  const homeOf = new Map(copies.map((c) => [String(c._id), String(c.floatOf)]));
+  const copyIds = copies.map((c) => c._id);
+  const [overlapping, timeOff, weekSchedules, floatOverlapping, floatWeek] = await Promise.all([
     Schedule.find({
       tenantId,
       staffId: { $in: staffIds },
@@ -322,6 +327,25 @@ async function eligibleStaffForCoverage({
           .select("staffId startTime endTime")
           .lean()
       : [],
+    copyIds.length
+      ? Schedule.find({
+          staffId: { $in: copyIds },
+          status: { $nin: ["completed", "no_show", "call_out"] },
+          startTime: { $lt: coverage.endTime },
+          endTime: { $gt: coverage.startTime },
+        })
+          .select("staffId")
+          .lean()
+      : [],
+    copyIds.length && weekStart && weekEnd
+      ? Schedule.find({
+          staffId: { $in: copyIds },
+          status: { $nin: ["call_out", "no_show"] },
+          startTime: { $gte: queryFrom, $lt: queryTo },
+        })
+          .select("staffId startTime endTime")
+          .lean()
+      : [],
   ]);
 
   const assignedHere = new Set();
@@ -338,9 +362,11 @@ async function eligibleStaffForCoverage({
     if (sameSlot) assignedHere.add(String(row.staffId));
     else conflicted.add(String(row.staffId));
   }
+  for (const row of floatOverlapping) conflicted.add(homeOf.get(String(row.staffId)));
   const onTimeOff = new Set(timeOff.map((row) => String(row.staffId)));
   const minutesByStaff = new Map();
-  for (const row of weekSchedules) {
+  const floatRows = floatWeek.map((row) => ({ ...row, staffId: homeOf.get(String(row.staffId)) }));
+  for (const row of [...weekSchedules, ...floatRows]) {
     const key = String(row.staffId);
     const own = rangeOf.get(key);
     if (own && (new Date(row.startTime) < own.start || new Date(row.startTime) >= own.end)) continue;

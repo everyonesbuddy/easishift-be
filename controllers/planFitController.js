@@ -43,7 +43,7 @@ exports.fitToPlan = async (req, res, next) => {
 
     const [activeStaff, accounts] = await Promise.all([
       hasStaffList
-        ? User.find({ tenantId: req.tenantId, loginEnabled: false, status: "active" })
+        ? User.find({ tenantId: req.tenantId, loginEnabled: false, status: "active", floatOf: null })
         : [],
       hasSchedulerList
         ? User.find({ tenantId: req.tenantId, loginEnabled: true, status: { $ne: "archived" } })

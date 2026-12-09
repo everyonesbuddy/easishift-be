@@ -127,7 +127,7 @@ const BUILDING_FIELDS = "name groupPlan estimatedStaff billedByGroup stripeSubsc
 async function communitiesOf(groupId) {
   const buildings = await Tenant.find({ groupId }).select(BUILDING_FIELDS).sort({ name: 1 }).lean();
   const counts = await User.aggregate([
-    { $match: { tenantId: { $in: buildings.map((b) => b._id) }, loginEnabled: false, status: "active" } },
+    { $match: { tenantId: { $in: buildings.map((b) => b._id) }, loginEnabled: false, status: "active", floatOf: null } },
     { $group: { _id: "$tenantId", n: { $sum: 1 } } },
   ]);
   const byId = new Map(counts.map((c) => [String(c._id), c.n]));

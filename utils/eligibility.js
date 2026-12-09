@@ -267,14 +267,18 @@ async function eligibleStaffForCoverage({
   staffList = null,
 }) {
   const excluded = new Set(excludeStaffIds.map(String));
+  // People floating in from a sister community are never picked
+  // automatically (auto-fill, last week's people, call-out texts, "Can take
+  // it"). They're only offered under "Ask sister communities", where their
+  // hours count across every community.
   const staff = (
     staffList ||
-    (await User.find({ tenantId, loginEnabled: false, status: "active" })
+    (await User.find({ tenantId, loginEnabled: false, status: "active", floatOf: null })
       .select(
         "tenantId name role roles allowedAreas allowedShiftTypes certificationTags phoneE164 email smsConsent",
       )
       .lean())
-  ).filter((person) => !excluded.has(String(person._id)));
+  ).filter((person) => !excluded.has(String(person._id)) && !person.floatOf);
   if (!staff.length) return [];
 
   const staffIds = staff.map((person) => person._id);

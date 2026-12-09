@@ -366,3 +366,48 @@ test("moving: if Stripe fails, the community keeps paying on its own", async () 
     User.aggregate = saved.a;
   }
 });
+
+test("floats from a sister community are never picked automatically or counted toward the plan", async () => {
+  const Schedule = require("../models/scheduleModel");
+  const TimeOff = require("../models/timeOffModel");
+  const User = require("../models/userModel");
+  const { eligibleStaffForCoverage, getCompatibleFacilityConfig } = require("../utils/eligibility");
+  const { countActiveStaff } = require("../utils/planLimits");
+  const chain = (rows) => ({ select: () => ({ lean: async () => rows }), lean: async () => rows });
+  const orig = [Schedule.find, TimeOff.find, User.find, User.countDocuments];
+  const queries = [];
+  Schedule.find = () => chain([]);
+  TimeOff.find = () => chain([]);
+  User.find = (q) => {
+    queries.push(q);
+    return chain([{ _id: "mine", name: "Mine", roles: ["cna"] }]);
+  };
+  User.countDocuments = async (q) => {
+    queries.push(q);
+    return 0;
+  };
+  try {
+    const args = {
+      tenantId: "t",
+      coverage: { _id: "c1", role: "cna", startTime: new Date("2026-12-10T12:00:00Z"), endTime: new Date("2026-12-10T20:00:00Z") },
+      facilityConfig: getCompatibleFacilityConfig({ facilityTimezone: "UTC", roleFamilies: ["cna"] }),
+      weekStart: new Date("2026-12-06T00:00:00Z"),
+      weekEnd: new Date("2026-12-13T00:00:00Z"),
+    };
+    // Loaded from the database: floats are left out of the query.
+    await eligibleStaffForCoverage(args);
+    assert.equal(queries[0].floatOf, null);
+
+    // Passed in: a float copy is dropped (auto-fill, last week's people, call-out texts, Can take it).
+    const out = await eligibleStaffForCoverage({
+      ...args,
+      staffList: [{ _id: "mine", name: "Mine", roles: ["cna"] }, { _id: "f", name: "Float", roles: ["cna"], floatOf: "home1" }],
+    });
+    assert.deepEqual(out.map((r) => String(r.staff._id)), ["mine"]);
+
+    await countActiveStaff("t");
+    assert.equal(queries.at(-1).floatOf, null, "they count at their home community");
+  } finally {
+    [Schedule.find, TimeOff.find, User.find, User.countDocuments] = orig;
+  }
+});

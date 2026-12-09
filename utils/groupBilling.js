@@ -416,6 +416,73 @@ async function adoptSubscription(group, tenantId) {
   }
 }
 
+/**
+ * Takes a community out of its group. It stays its own facility (schedule,
+ * staff and history untouched); on the group invoice, its line comes off
+ * (Stripe credits the unused part) and it goes to Free until its own owner
+ * or administrator picks a plan. A community paying on its own keeps paying.
+ * If Stripe can't follow, nothing changes.
+ */
+async function removeFromGroup(groupId, tenantId) {
+  const tenant = await Tenant.findOne({ _id: tenantId, groupId }).select("name groupPlan estimatedStaff billedByGroup plan subscriptionStatus billingInterval stripeSubscriptionId").lean();
+  if (!tenant) throw httpError(404, "Community not found");
+  const count = await Tenant.countDocuments({ groupId });
+  if (count <= 1) throw httpError(409, "It's the group's last community. Close the group instead.", "LAST_COMMUNITY");
+
+  const before = { groupId, groupPlan: tenant.groupPlan ?? null, estimatedStaff: tenant.estimatedStaff ?? null, billedByGroup: tenant.billedByGroup, plan: tenant.plan, subscriptionStatus: tenant.subscriptionStatus, billingInterval: tenant.billingInterval ?? null };
+  const set = { groupId: null, groupPlan: null, estimatedStaff: null };
+  if (tenant.billedByGroup) Object.assign(set, { billedByGroup: false, plan: "free", subscriptionStatus: "inactive", billingInterval: null });
+  await Tenant.updateOne({ _id: tenantId }, { $set: set });
+  try {
+    await syncGroupBilling(groupId);
+  } catch (err) {
+    await Tenant.updateOne({ _id: tenantId }, { $set: before });
+    throw err;
+  }
+  return { removed: true, community: { _id: tenant._id, name: tenant.name }, wasOnGroupInvoice: Boolean(tenant.billedByGroup) };
+}
+
+/**
+ * Closes a group down to its last community, which becomes a single
+ * facility again. If the group pays, its subscription becomes that
+ * community's own: same customer and card, same billing date, at its plan's
+ * normal price (one community has no volume discount). If Stripe can't
+ * follow, nothing changes.
+ */
+async function handBackSubscription(group, tenant) {
+  const b = group.billing || {};
+  if (!b.stripeSubscriptionId || !PAID_STATUSES.includes(b.status)) return { handedBack: false };
+  const plan = PAID_PLAN_KEYS.includes(tenant.groupPlan) ? tenant.groupPlan : PAID_PLAN_KEYS.includes(b.plan) ? b.plan : "growth";
+  const subscription = await retrieveSubscription(b.stripeSubscriptionId);
+  const interval = subscription.items?.data?.[0]?.price?.recurring?.interval === "year" ? "year" : b.interval || "month";
+  // Required here: stripeController requires this module.
+  const priceId = await require("../controllers/stripeController").ensurePriceId(plan, interval);
+
+  // Route the subscription's webhooks to the community before changing it.
+  const groupBefore = JSON.parse(JSON.stringify(b));
+  await Group.updateOne({ _id: group._id }, { $set: { "billing.stripeSubscriptionId": null, "billing.status": "inactive" } });
+  await Tenant.updateOne(
+    { _id: tenant._id },
+    { $set: { stripeSubscriptionId: subscription.id, stripeCustomerId: b.stripeCustomerId || subscription.customer || null, stripePriceId: priceId } },
+  );
+  try {
+    const updated = await stripe.subscriptions.update(subscription.id, {
+      items: [...(subscription.items?.data || []).map((it) => ({ id: it.id, deleted: true })), { price: priceId, quantity: 1 }],
+      proration_behavior: "create_prorations",
+      metadata: { groupId: "", tenantId: String(tenant._id), plan, interval },
+    });
+    await Tenant.updateOne(
+      { _id: tenant._id },
+      { $set: { plan, billingInterval: interval, subscriptionStatus: updated.status, billedByGroup: false } },
+    );
+    return { handedBack: true, plan, interval };
+  } catch (err) {
+    await Group.updateOne({ _id: group._id }, { $set: { billing: groupBefore } });
+    await Tenant.updateOne({ _id: tenant._id }, { $set: { stripeSubscriptionId: null, stripePriceId: null } });
+    throw err;
+  }
+}
+
 /** Stripe's billing portal for the group's customer. */
 async function groupPortal(group) {
   if (!group.billing?.stripeCustomerId) throw httpError(400, "The group has no billing account yet");
@@ -448,5 +515,7 @@ module.exports = {
   adoptionBlocker,
   previewAdoption,
   adoptSubscription,
+  removeFromGroup,
+  handBackSubscription,
   _stripe: stripe, // tests stub its calls
 };

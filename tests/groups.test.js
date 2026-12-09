@@ -366,3 +366,119 @@ test("moving: if Stripe fails, the community keeps paying on its own", async () 
     User.aggregate = saved.a;
   }
 });
+
+// ---------- taking communities out, closing a group, stale links ----------
+
+const stubs = () => {
+  const gb = require("../utils/groupBilling");
+  const Group = require("../models/groupModel");
+  const Tenant = require("../models/tenantModel");
+  const User = require("../models/userModel");
+  const s = gb._stripe;
+  const saved = {
+    r: s.subscriptions.retrieve, u: s.subscriptions.update, p: s.prices.create,
+    t: { findOne: Tenant.findOne, find: Tenant.find, countDocuments: Tenant.countDocuments, updateOne: Tenant.updateOne, updateMany: Tenant.updateMany, findById: Tenant.findById },
+    g: { updateOne: Group.updateOne, findById: Group.findById, findByIdAndUpdate: Group.findByIdAndUpdate, exists: Group.exists },
+    a: User.aggregate,
+  };
+  const restore = () => {
+    Object.assign(s.subscriptions, { retrieve: saved.r, update: saved.u });
+    s.prices.create = saved.p;
+    Object.assign(Tenant, saved.t);
+    Object.assign(Group, saved.g);
+    User.aggregate = saved.a;
+  };
+  const q = (v) => ({ select() { return this; }, sort() { return this; }, lean: async () => v });
+  return { gb, Group, Tenant, User, s, restore, q };
+};
+
+test("taking a paying community out: it goes to Free, the invoice loses its line; if Stripe fails nothing changes", async () => {
+  const { gb, Group, Tenant, User, s, restore, q } = stubs();
+  const calls = [];
+  const oak = { _id: "oak", name: "Oak Hill", groupId: "g1", groupPlan: "starter", billedByGroup: true, plan: "starter", subscriptionStatus: "active", billingInterval: "month" };
+  const rest = [{ _id: "mg", name: "Maple", groupId: "g1", groupPlan: "growth", billedByGroup: true }, { _id: "wc", name: "Willow", groupId: "g1", groupPlan: "growth", billedByGroup: true }];
+  let removed = false;
+  Tenant.findOne = () => q(oak);
+  Tenant.countDocuments = async () => 3;
+  Tenant.find = () => q(removed ? rest : [oak, ...rest]);
+  Tenant.updateOne = async (f, u) => { calls.push(["tenant", f._id, u.$set]); if (f._id === "oak" && u.$set.groupId === null) removed = true; if (u.$set.groupId === "g1") removed = false; };
+  User.aggregate = async () => [];
+  Group.findById = () => q({ _id: "g1", billing: { status: "active", interval: "month", stripeSubscriptionId: "sub_g", items: [] } });
+  Group.findByIdAndUpdate = async (id, u) => ({ _id: id, billing: { status: "active", interval: "month" } });
+  s.subscriptions.retrieve = async () => ({ id: "sub_g", status: "active", items: { data: [
+    { id: "si_s", quantity: 1, price: { id: "p_s", unit_amount: 47500, recurring: { interval: "month" }, product: { metadata: { plan: "starter" } } } },
+    { id: "si_g", quantity: 2, price: { id: "p_g", unit_amount: 76000, recurring: { interval: "month" }, product: { metadata: { plan: "growth" } } } },
+  ] } });
+  s.prices.create = async (p) => ({ id: `new_${p.metadata.plan}` });
+  s.subscriptions.update = async (id, body) => { calls.push(["update", body.items]); return { id, status: "active", items: { data: [] } }; };
+  try {
+    const out = await gb.removeFromGroup("g1", "oak");
+    assert.equal(out.wasOnGroupInvoice, true);
+    assert.deepEqual(calls[0][2], { groupId: null, groupPlan: null, estimatedStaff: null, billedByGroup: false, plan: "free", subscriptionStatus: "inactive", billingInterval: null });
+    // 2 communities left: no discount, so Growth goes back to list price; Starter's line is removed.
+    const items = calls.find((c) => c[0] === "update")[1];
+    assert.deepEqual(items, [{ id: "si_g", price: "new_growth" }, { id: "si_s", deleted: true }]);
+
+    // Stripe fails: the community is put back in the group as it was.
+    calls.length = 0;
+    s.subscriptions.update = async () => { throw new Error("stripe down"); };
+    await assert.rejects(gb.removeFromGroup("g1", "oak"), /stripe down/);
+    const back = calls.filter((c) => c[0] === "tenant").pop()[2];
+    assert.equal(back.groupId, "g1");
+    assert.equal(back.billedByGroup, true);
+    assert.equal(back.plan, "starter");
+
+    // The last community can't be taken out: close the group instead.
+    Tenant.countDocuments = async () => 1;
+    await assert.rejects(gb.removeFromGroup("g1", "oak"), /Close the group instead/);
+  } finally {
+    restore();
+  }
+});
+
+test("closing a paying group: its subscription becomes the last community's own, same customer, normal price", async () => {
+  const { gb, Group, Tenant, s, restore } = stubs();
+  const calls = [];
+  const stripeCtl = require("../controllers/stripeController");
+  const savedPrice = stripeCtl.ensurePriceId;
+  stripeCtl.ensurePriceId = async (plan, interval) => `price_${plan}_${interval}`;
+  Group.updateOne = async (f, u) => calls.push(["group", u.$set]);
+  Tenant.updateOne = async (f, u) => calls.push(["tenant", u.$set]);
+  s.subscriptions.retrieve = async () => ({ id: "sub_g", customer: "cus_g", status: "active", items: { data: [{ id: "si_g", quantity: 1, price: { recurring: { interval: "year" } } }] } });
+  s.subscriptions.update = async (id, body) => { calls.push(["update", body]); return { id, status: "active" }; };
+  try {
+    const out = await gb.handBackSubscription({ _id: "g1", billing: { status: "active", plan: "growth", stripeSubscriptionId: "sub_g", stripeCustomerId: "cus_g" } }, { _id: "mg", groupPlan: "premium" });
+    assert.deepEqual(out, { handedBack: true, plan: "premium", interval: "year" });
+    const order = calls.map((c) => c[0]);
+    assert.deepEqual(order, ["group", "tenant", "update", "tenant"], "webhooks go to the community before Stripe changes");
+    assert.equal(calls[0][1]["billing.stripeSubscriptionId"], null);
+    assert.deepEqual(calls[1][1], { stripeSubscriptionId: "sub_g", stripeCustomerId: "cus_g", stripePriceId: "price_premium_year" });
+    const update = calls[2][1];
+    assert.deepEqual(update.items, [{ id: "si_g", deleted: true }, { price: "price_premium_year", quantity: 1 }]);
+    assert.deepEqual(update.metadata, { groupId: "", tenantId: "mg", plan: "premium", interval: "year" });
+    assert.deepEqual(calls[3][1], { plan: "premium", billingInterval: "year", subscriptionStatus: "active", billedByGroup: false });
+
+    // Not paying: nothing to hand back.
+    assert.deepEqual(await gb.handBackSubscription({ _id: "g1", billing: { status: "inactive" } }, { _id: "mg" }), { handedBack: false });
+  } finally {
+    stripeCtl.ensurePriceId = savedPrice;
+    restore();
+  }
+});
+
+test("a community whose group was removed by hand is a single facility again", async () => {
+  const { Group, Tenant, restore } = stubs();
+  const { liveGroupId } = require("../utils/groupAccess");
+  const cleared = [];
+  Group.exists = async () => null;
+  Tenant.updateOne = async (f, u) => cleared.push(u.$set);
+  try {
+    assert.equal(await liveGroupId({ _id: "olutayo", groupId: "gone" }), null);
+    assert.deepEqual(cleared, [{ groupId: null, groupPlan: null, billedByGroup: false }]);
+    assert.equal(await liveGroupId({ _id: "x" }), null, "not in a group");
+    Group.exists = async () => ({ _id: "g1" });
+    assert.equal(await liveGroupId({ _id: "x", groupId: "g1" }), "g1");
+  } finally {
+    restore();
+  }
+});

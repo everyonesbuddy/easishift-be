@@ -611,3 +611,6 @@ exports._priceSpecFor = priceSpecFor;
 exports._buildSubscriptionUpdate = buildSubscriptionUpdate;
 exports._breachMessage = breachMessage;
 exports._checkoutTrialDays = checkoutTrialDays;
+
+// For handing a group's subscription back to its last community (utils/groupBilling.js).
+exports.ensurePriceId = ensurePriceId;

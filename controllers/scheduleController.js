@@ -1438,7 +1438,8 @@ exports.autoGenerateSchedule = async (req, res, next) => {
       email: { sent: 0, failed: 0 },
       sms: { sent: 0, failed: 0 },
     };
-    const tenantUsers = await User.find({ tenantId, loginEnabled: false, status: "active" }).select(
+    // Floats from sister communities are manual only.
+    const tenantUsers = await User.find({ tenantId, loginEnabled: false, status: "active", floatOf: null }).select(
       "name email role roles allowedAreas allowedShiftTypes certificationTags userPhone userPhoneCountryCode",
     );
 
@@ -2269,7 +2270,8 @@ exports.fillAutoScheduleDraftAssignmentWithAI = async (req, res, next) => {
           startTime: { $lte: targetEnd },
           endTime: { $gte: fairnessWindowStart },
         }).select("staffId startTime endTime"),
-        User.find({ tenantId, loginEnabled: false, status: "active" }).select(
+        // Floats from sister communities are manual only.
+        User.find({ tenantId, loginEnabled: false, status: "active", floatOf: null }).select(
           "name email role roles allowedAreas allowedShiftTypes certificationTags userPhone userPhoneCountryCode",
         ),
       ]);

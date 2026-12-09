@@ -504,3 +504,92 @@ test("the old unique index on a workspace's email is dropped, so group communiti
     Object.assign(col, orig);
   }
 });
+
+test("floats from a sister community are never picked automatically or counted toward the plan", async () => {
+  const Schedule = require("../models/scheduleModel");
+  const TimeOff = require("../models/timeOffModel");
+  const User = require("../models/userModel");
+  const { eligibleStaffForCoverage, getCompatibleFacilityConfig } = require("../utils/eligibility");
+  const { countActiveStaff } = require("../utils/planLimits");
+  const chain = (rows) => ({ select: () => ({ lean: async () => rows }), lean: async () => rows });
+  const orig = [Schedule.find, TimeOff.find, User.find, User.countDocuments];
+  const queries = [];
+  Schedule.find = () => chain([]);
+  TimeOff.find = () => chain([]);
+  User.find = (q) => {
+    queries.push(q);
+    return chain(q.floatOf?.$in ? [] : [{ _id: "mine", name: "Mine", roles: ["cna"] }]);
+  };
+  User.countDocuments = async (q) => {
+    queries.push(q);
+    return 0;
+  };
+  try {
+    const args = {
+      tenantId: "t",
+      coverage: { _id: "c1", role: "cna", startTime: new Date("2026-12-10T12:00:00Z"), endTime: new Date("2026-12-10T20:00:00Z") },
+      facilityConfig: getCompatibleFacilityConfig({ facilityTimezone: "UTC", roleFamilies: ["cna"] }),
+      weekStart: new Date("2026-12-06T00:00:00Z"),
+      weekEnd: new Date("2026-12-13T00:00:00Z"),
+    };
+    // Loaded from the database: floats are left out of the query.
+    await eligibleStaffForCoverage(args);
+    assert.equal(queries[0].floatOf, null);
+    queries.length = 0;
+
+    // Passed in: a float copy is dropped (auto-fill, last week's people, call-out texts, Can take it).
+    const out = await eligibleStaffForCoverage({
+      ...args,
+      staffList: [{ _id: "mine", name: "Mine", roles: ["cna"] }, { _id: "f", name: "Float", roles: ["cna"], floatOf: "home1" }],
+    });
+    assert.deepEqual(out.map((r) => String(r.staff._id)), ["mine"]);
+
+    await countActiveStaff("t");
+    assert.equal(queries.at(-1).floatOf, null, "they count at their home community");
+  } finally {
+    [Schedule.find, TimeOff.find, User.find, User.countDocuments] = orig;
+  }
+});
+
+test("at home, a shift they're floating at a sister community blocks the same time and counts toward their hours", async () => {
+  const Schedule = require("../models/scheduleModel");
+  const TimeOff = require("../models/timeOffModel");
+  const User = require("../models/userModel");
+  const { eligibleStaffForCoverage, getCompatibleFacilityConfig } = require("../utils/eligibility");
+  const chain = (rows) => ({ select: () => ({ lean: async () => rows }), lean: async () => rows });
+  const at = (iso, h) => ({ startTime: new Date(iso), endTime: new Date(new Date(iso).getTime() + h * 3600e3) });
+  // Dante's contact at Maple Grove ("copy") is floating Thu 7a-3p and worked 32h there this week.
+  const floatShifts = [
+    { staffId: "copy", ...at("2026-12-10T12:00:00Z", 8) },
+    { staffId: "copy", ...at("2026-12-07T12:00:00Z", 24) },
+  ];
+  const orig = [Schedule.find, TimeOff.find, User.find];
+  Schedule.find = (q) => {
+    const ids = (q.staffId?.$in || []).map(String);
+    if (!ids.includes("copy")) return chain([]);
+    const rows = floatShifts.filter((r) =>
+      q.startTime.$gte ? r.startTime >= q.startTime.$gte && r.startTime < q.startTime.$lt : r.startTime < q.startTime.$lt && r.endTime > q.endTime.$gt,
+    );
+    return chain(rows);
+  };
+  TimeOff.find = () => chain([]);
+  User.find = (q) => chain(q.floatOf?.$in ? [{ _id: "copy", floatOf: "dante" }] : []);
+  try {
+    const base = {
+      tenantId: "willow",
+      facilityConfig: getCompatibleFacilityConfig({ facilityTimezone: "UTC", roleFamilies: ["cna"] }),
+      weekStart: new Date("2026-12-06T00:00:00Z"),
+      weekEnd: new Date("2026-12-13T00:00:00Z"),
+      overtimeThresholdMinutes: 40 * 60,
+      staffList: [{ _id: "dante", name: "Dante Dunn", roles: ["cna"] }],
+    };
+    const [same] = await eligibleStaffForCoverage({ ...base, coverage: { _id: "c1", role: "cna", ...at("2026-12-10T14:00:00Z", 8) } });
+    assert.ok(same.reasons.includes("conflict"), "already floating then");
+    const [later] = await eligibleStaffForCoverage({ ...base, coverage: { _id: "c2", role: "cna", ...at("2026-12-11T12:00:00Z", 12) } });
+    assert.ok(!later.reasons.includes("conflict"));
+    assert.equal(later.weekMinutes, 32 * 60, "float hours count at home");
+    assert.equal(later.overtimeIfAssigned, true);
+  } finally {
+    [Schedule.find, TimeOff.find, User.find] = orig;
+  }
+});

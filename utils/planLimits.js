@@ -14,8 +14,9 @@ const {
 const SCHEDULER_ROLES = ["owner", "administrator", "admin", "scheduler"];
 const ACCOUNT_ROLES = [...SCHEDULER_ROLES, "viewer"];
 
+// Floats from sister communities count at their home community, not here.
 const countActiveStaff = (tenantId) =>
-  User.countDocuments({ tenantId, loginEnabled: false, status: "active" });
+  User.countDocuments({ tenantId, loginEnabled: false, status: "active", floatOf: null });
 
 const countSchedulers = (tenantId) =>
   User.countDocuments({

@@ -4,6 +4,7 @@
  */
 const Tenant = require("../models/tenantModel");
 const GroupMember = require("../models/groupMemberModel");
+const Group = require("../models/groupModel");
 const { getUserRoles } = require("../config/authorization");
 const { rolesInBuilding, buildingsFor } = require("../config/groups");
 
@@ -15,7 +16,7 @@ const membershipOf = (userId) => GroupMember.findOne({ userId }).lean();
  */
 async function accessTo(user, tenantId, { member } = {}) {
   if (!user || !tenantId) return null;
-  const m = member !== undefined ? member : await membershipOf(user._id);
+  const m = member !== undefined ? member : await liveMembership(await membershipOf(user._id));
   const home = String(user.tenantId) === String(tenantId);
   if (home && !m) {
     const roles = user.groupOnly ? [] : getUserRoles(user);
@@ -51,4 +52,24 @@ async function landingTenantId(user) {
   return first ? first._id : null;
 }
 
-module.exports = { membershipOf, accessTo, buildingsOf, landingTenantId };
+/**
+ * A community whose group no longer exists (removed by hand) is a single
+ * facility again: clear the stale link. Returns the groupId if the group is
+ * real, else null.
+ */
+async function liveGroupId(tenant) {
+  if (!tenant?.groupId) return null;
+  if (await Group.exists({ _id: tenant.groupId })) return tenant.groupId;
+  await Tenant.updateOne({ _id: tenant._id, groupId: tenant.groupId }, { $set: { groupId: null, groupPlan: null, billedByGroup: false } });
+  return null;
+}
+
+/** A membership whose group no longer exists is removed. */
+async function liveMembership(member) {
+  if (!member) return null;
+  if (await Group.exists({ _id: member.groupId })) return member;
+  await GroupMember.deleteOne({ _id: member._id });
+  return null;
+}
+
+module.exports = { membershipOf, accessTo, buildingsOf, landingTenantId, liveGroupId, liveMembership };

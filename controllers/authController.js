@@ -30,7 +30,7 @@ const {
   inPostTrialGrace,
 } = require("../config/plans");
 const { getUsage } = require("../utils/planLimits");
-const { landingTenantId } = require("../utils/groupAccess");
+const { landingTenantId, liveGroupId } = require("../utils/groupAccess");
 const {
   hashToken,
   issuePasswordLink,
@@ -576,7 +576,8 @@ exports.getMe = async (req, res, next) => {
         name: tenant.name,
         facilityType: tenant.facilityType,
         setupCompletedAt: tenant.setupCompletedAt,
-        groupId: tenant.groupId || null,
+        // A group removed by hand leaves a stale link: cleared here, so the app treats it as a single facility.
+        groupId: (await liveGroupId(tenant)) || null,
         billedByGroup: Boolean(tenant.billedByGroup),
       },
       // Set when this person has a group role (COO, regional, ...).

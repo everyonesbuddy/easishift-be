@@ -16,7 +16,7 @@ const { hasFeature } = require("../config/plans");
 const { getEffectivePlanKey } = require("../config/plans");
 const { getUserRoles } = require("../config/authorization");
 const { assertLimit } = require("../utils/planLimits");
-const { createStaffContact } = require("./staffController");
+const { createStaffContact, archiveStaffMember } = require("./staffController");
 const { sendEmail } = require("../utils/sendEmail");
 const {
   createPasswordSetupLink,
@@ -119,12 +119,31 @@ exports.listMembers = async (req, res, next) => {
 /**
  * POST /api/v1/members/invite
  * Body: { name, email, role: "administrator" | "scheduler" | "viewer" }
+ *   or { staffId, role, keepOnSchedule? }: give a staff contact a login (they get
+ *   the set-password email; keepOnSchedule false also takes them off the schedule).
  */
 exports.inviteMember = async (req, res, next) => {
   try {
-    const name = String(req.body?.name || "").trim();
-    const email = normalizeEmail(req.body?.email);
+    let name = String(req.body?.name || "").trim();
+    let email = normalizeEmail(req.body?.email);
     const role = String(req.body?.role || "scheduler").toLowerCase();
+
+    // From a staff contact ("Give login access"): their name and email come from
+    // the contact, and they stay on the schedule unless keepOnSchedule is false.
+    let staff = null;
+    if (req.body?.staffId) {
+      if (!mongoose.isValidObjectId(req.body.staffId))
+        return res.status(404).json({ message: "Staff member not found" });
+      staff = await User.findOne({ _id: req.body.staffId, tenantId: req.tenantId, loginEnabled: false, status: "active" });
+      if (!staff) return res.status(404).json({ message: "Staff member not found" });
+      if (!staff.email)
+        return res.status(400).json({
+          message: `Add an email for ${staff.name} first. That's where the set-password email goes.`,
+          errorCode: "STAFF_NO_EMAIL",
+        });
+      name = staff.name;
+      email = staff.email;
+    }
 
     if (!name || !email)
       return res.status(400).json({ message: "Name and email are required" });
@@ -169,9 +188,14 @@ exports.inviteMember = async (req, res, next) => {
     }
 
     const emailResult = await sendInviteEmail(req, member);
+    // Moving off the schedule: archive the staff contact (future shifts removed, history kept).
+    let archived = null;
+    if (staff && req.body?.keepOnSchedule === false) archived = await archiveStaffMember(req.tenantId, staff);
     res.status(201).json({
       ...toMemberResponse(member),
+      staffProfileId: staff && !archived ? staff._id : null,
       inviteSent: Boolean(emailResult && emailResult.success),
+      ...(archived ? { removedFromSchedule: true, ...archived } : {}),
     });
   } catch (err) {
     if (err && err.code === 11000) {

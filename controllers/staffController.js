@@ -42,6 +42,10 @@ const EDITABLE_FIELDS = [
   "certificationTags",
   "credentials",
   "notes",
+  "seniorityDate",
+  "rank",
+  "rankLevel",
+  "badgeNumber",
 ];
 
 // "Med Tech" -> "med_tech" (matches how roleFamilies are stored)
@@ -93,6 +97,10 @@ const toStaffResponse = (user) => {
     certificationTags: doc.certificationTags || [],
     credentials: (doc.credentials || []).map((c) => ({ tag: c.tag, expiresAt: c.expiresAt })),
     notes: doc.notes || "",
+    seniorityDate: doc.seniorityDate || null,
+    rank: doc.rank || null,
+    rankLevel: doc.rankLevel ?? null,
+    badgeNumber: doc.badgeNumber || null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -209,6 +217,32 @@ const normalizeStaffInput = (
 
   if (!partial || input.notes !== undefined) {
     value.notes = String(input.notes || "").trim();
+  }
+
+  // Seniority and rank (used for bid pick order). Blank clears.
+  if (!partial || input.seniorityDate !== undefined) {
+    if (input.seniorityDate === null || input.seniorityDate === "" || input.seniorityDate === undefined) {
+      value.seniorityDate = null;
+    } else {
+      const date = new Date(input.seniorityDate);
+      if (Number.isNaN(date.getTime())) return { error: "Invalid seniority date" };
+      value.seniorityDate = date;
+    }
+  }
+  for (const key of ["rank", "badgeNumber"]) {
+    if (!partial || input[key] !== undefined) {
+      const text = String(input[key] ?? "").trim().slice(0, 60);
+      value[key] = text || null;
+    }
+  }
+  if (!partial || input.rankLevel !== undefined) {
+    if (input.rankLevel === null || input.rankLevel === "" || input.rankLevel === undefined) {
+      value.rankLevel = null;
+    } else {
+      const level = Number(input.rankLevel);
+      if (!Number.isFinite(level)) return { error: "Rank level must be a number" };
+      value.rankLevel = level;
+    }
   }
 
   return { value };

@@ -624,7 +624,12 @@ exports.addSlot = async (req, res, next) => {
         requiredCertificationTags: certs,
         source: "manual",
         overridden: true,
+        otCode: body.otCode ? String(body.otCode).trim().toLowerCase().slice(0, 30) : null,
       });
+    }
+    if (existing && body.otCode !== undefined) {
+      row.otCode = body.otCode ? String(body.otCode).trim().toLowerCase().slice(0, 30) : null;
+      await row.save();
     }
     res.status(existing ? 200 : 201).json({
       ...row.toObject(),

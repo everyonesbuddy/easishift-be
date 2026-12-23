@@ -60,6 +60,13 @@ const userSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // Seniority and rank (staff contacts): set the pick order for shift and
+    // vacation bidding. All optional; people without them pick last.
+    seniorityDate: { type: Date, default: null },
+    rank: { type: String, default: null, trim: true },
+    // Higher picks first when a bid ranks by rank (e.g. Sergeant 3, Officer II 2).
+    rankLevel: { type: Number, default: null },
+    badgeNumber: { type: String, default: null, trim: true },
     // Expiry dates for certifications (staff contacts). One entry per tag in
     // certificationTags that has a date; tags without one never expire.
     credentials: {

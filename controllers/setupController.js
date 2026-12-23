@@ -7,6 +7,7 @@
  *         PUT /staffing-template, POST /staff/bulk.
  * Done:   POST /api/v1/setup/complete
  */
+const { industryDefaults, industryForFacilityType } = require("../config/industries");
 const Tenant = require("../models/tenantModel");
 const FacilityPreferences = require("../models/facilityPreferencesModel");
 const StaffingTemplate = require("../models/staffingTemplateModel");
@@ -69,7 +70,13 @@ exports.applyFacilityType = async (req, res, next) => {
 
     const updatedPrefs = await FacilityPreferences.findOneAndUpdate(
       { tenantId: req.tenantId },
-      { $set: getPresetPreferences(facilityType) },
+      {
+        $set: {
+          ...getPresetPreferences(facilityType),
+          // Industry: words, menu and which features start on.
+          ...industryDefaults(industryForFacilityType(facilityType), getPresetPreferences(facilityType).roleFamilies),
+        },
+      },
       { new: true, upsert: true, runValidators: true },
     );
 

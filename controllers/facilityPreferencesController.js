@@ -15,6 +15,10 @@ const buildLimitedFacilityPreferencesView = (prefs) => {
     tenantId: prefs.tenantId,
     facilityTimezone: prefs.facilityTimezone,
     facilityTimezoneConfirmed: Boolean(prefs.facilityTimezoneConfirmed),
+    industry: prefs.industry || "care",
+    bidding: { enabled: Boolean(prefs.bidding?.enabled) },
+    overtime: { codesEnabled: Boolean(prefs.overtime?.codesEnabled), codes: prefs.overtime?.codes || [] },
+    specialAssignments: { enabled: Boolean(prefs.specialAssignments?.enabled) },
     timeTracking: {
       enabled: Boolean(timeTracking.enabled),
       mode: timeTracking.mode || "open",
@@ -42,6 +46,14 @@ const buildSchedulingFacilityPreferencesView = (prefs) => {
     schedulingPattern: prefs.schedulingPattern || "balance",
     weeklyOvertimeThresholdHours: prefs.weeklyOvertimeThresholdHours ?? 40,
     fairnessLookbackDays: prefs.fairnessLookbackDays ?? 28,
+    industry: prefs.industry || "care",
+    bidding: { enabled: Boolean(prefs.bidding?.enabled) },
+    overtime: {
+      codesEnabled: Boolean(prefs.overtime?.codesEnabled),
+      codes: prefs.overtime?.codes || [],
+      approvalRoles: prefs.overtime?.approvalRoles || [],
+    },
+    specialAssignments: { enabled: Boolean(prefs.specialAssignments?.enabled) },
     timeTracking: {
       enabled: Boolean(prefs.timeTracking?.enabled),
       mode: prefs.timeTracking?.mode || "open",
@@ -201,6 +213,20 @@ exports.upsertFacilityPreferences = async (req, res, next) => {
       } else {
         updates["timeTracking.autoCloseOpenBreakOnClockOut"] = true;
       }
+    }
+
+    // Industry and its features.
+    if (updates.industry !== undefined && !["care", "public_safety"].includes(updates.industry)) {
+      return res.status(400).json({ message: "industry must be care or public_safety" });
+    }
+    if (updates.overtime && typeof updates.overtime === "object") {
+      const slug = (v) => String(v || "").trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/[^a-z0-9_]/g, "").slice(0, 30);
+      const list = (v) => Array.from(new Set((Array.isArray(v) ? v : []).map(slug).filter(Boolean))).slice(0, 20);
+      updates.overtime = {
+        codesEnabled: Boolean(updates.overtime.codesEnabled),
+        codes: list(updates.overtime.codes),
+        approvalRoles: list(updates.overtime.approvalRoles),
+      };
     }
 
     if (Array.isArray(updates.unitAreas)) {

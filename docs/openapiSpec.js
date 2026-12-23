@@ -129,6 +129,28 @@ const ROUTES = [
   ["get", "/timeoff", "Requests", "Time-off requests"],
   ["post", "/timeoff", "Requests", "Request time off", { body: { startDate: "2026-10-25", endDate: "2026-10-26", reason: "" } }],
   ["patch", "/timeoff/{id}/review", "Requests", "Approve / deny time off", { body: { status: "approved" } }],
+
+  // ── Bidding (shift and vacation) ─────────────────────────────────────────
+  ["get", "/bids", "Bidding", "Shift and vacation bids (query kind=shift|vacation)", { query: ["kind"] }],
+  ["post", "/bids", "Bidding", "Create a draft bid: slots, who's in (staffIds, in order), priority rule (seniority, rank, badge, name; manual keeps the saved order), turn time, picks per person (vacation). Shift slots can carry shiftType/shiftTag, daysOfWeek (0 = Sunday) and role, with rosterStart/rosterEnd on the bid: publishing then puts everyone on the roster", { body: { kind: "shift", name: "Patrol: Spring 2027 rotation", rosterStart: "2027-02-07", rosterEnd: "2027-08-07", slots: [{ name: "Watch I · days", detail: "6:00 AM – 4:00 PM, 4x10", capacity: 5, shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4] }], rule: { order: ["seniority", "badge"] }, turnMinutes: 240, closesAt: "2027-01-30T17:00:00-08:00", staffIds: ["..."] } }],
+  ["get", "/bids/{id}", "Bidding", "A bid: slots with spots left, pick order, picks, history"],
+  ["patch", "/bids/{id}", "Bidding", "Edit a draft bid (once open, only closesAt)", { body: { rule: { order: ["rank", "seniority"] } } }],
+  ["delete", "/bids/{id}", "Bidding", "Delete a draft bid"],
+  ["post", "/bids/{id}/open", "Bidding", "Open the bid: set the pick order and text the first person"],
+  ["post", "/bids/{id}/pick", "Bidding", "Supervisor picks for the person picking now or someone skipped", { body: { staffId: "...", slotId: "..." } }],
+  ["post", "/bids/{id}/pass", "Bidding", "Pass for the person picking now", { body: { staffId: "..." } }],
+  ["post", "/bids/{id}/close", "Bidding", "Close an open bid early"],
+  ["post", "/bids/{id}/publish", "Bidding", "Publish results to everyone; vacation picks become approved time off; shift bids with watches and a period build the roster"],
+
+  // ── Pickup approvals (roles that need a supervisor) ──────────────────────
+  ["get", "/pickup-requests", "Pickup approvals", "Open-shift pickups waiting for approval (status=pending|approved|denied)", { query: ["status"] }],
+  ["post", "/pickup-requests/{id}/approve", "Pickup approvals", "Approve: the shift is assigned as a normal pickup and the person is told"],
+  ["post", "/pickup-requests/{id}/deny", "Pickup approvals", "Decline, with an optional note; the person is told", { body: { note: "" } }],
+
+  // ── Special assignments ──────────────────────────────────────────────────
+  ["get", "/special-assignments", "Special assignments", "Special assignments (status=active|ended|cancelled)", { query: ["status"] }],
+  ["post", "/special-assignments", "Special assignments", "Put someone on a temporary assignment: their regular shifts in the period come off (spots open up) and the assignment's shifts go on", { body: { staffId: "...", name: "Beach team detail", startDate: "2027-07-01", endDate: "2027-07-07", shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4, 5], role: null } }],
+  ["post", "/special-assignments/{id}/end", "Special assignments", "End early (endDate = last day kept) or cancel (cancel: true); the regular shifts it replaced from then go back", { body: { endDate: "2027-07-03" } }],
   ["get", "/preferences/{staffId}", "Staff", "A staff member's preferences"],
   ["post", "/preferences/{staffId}", "Staff", "Set a staff member's preferences"],
 
@@ -187,6 +209,9 @@ const ROUTES = [
   ["post", "/s/{token}/schedules/{id}/call-out", "Staff link", "I can't make this shift", { auth: "link", body: { reason: "" } }],
   ["get", "/s/{token}/time-off", "Staff link", "My time-off requests", { auth: "link" }],
   ["post", "/s/{token}/time-off", "Staff link", "Request time off (whole days)", { auth: "link", body: { startDate: "2026-10-25", endDate: "2026-10-26", reason: "" } }],
+  ["get", "/s/{token}/bids", "Staff link", "Bids I'm in: my place in line, my turn, slots left", { auth: "link" }],
+  ["post", "/s/{token}/bids/{id}/pick", "Staff link", "Pick a slot on my turn", { auth: "link", body: { slotId: "..." } }],
+  ["post", "/s/{token}/bids/{id}/pass", "Staff link", "Pass on my turn", { auth: "link" }],
   ["get", "/s/{token}/preferences", "Staff link", "My preferences", { auth: "link" }],
   ["post", "/s/{token}/preferences", "Staff link", "Save my preferences", { auth: "link" }],
   ["get", "/s/{token}/messages", "Staff link", "Messages to me", { auth: "link", plan: "starter" }],

@@ -44,6 +44,10 @@ const hqRoutes = require("./routes/hqRoutes");
 const nlRoutes = require("./routes/nlRoutes");
 const exportRoutes = require("./routes/exportRoutes");
 const publicRoutes = require("./routes/publicRoutes");
+const bidRoutes = require("./routes/bidRoutes");
+const pickupRequestRoutes = require("./routes/pickupRequestRoutes");
+const specialAssignmentRoutes = require("./routes/specialAssignmentRoutes");
+const { advanceBids } = require("./utils/bidJobs");
 const swaggerUi = require("swagger-ui-express");
 const buildOpenApiSpec = require("./docs/openapiSpec");
 
@@ -174,6 +178,16 @@ cron.schedule("*/5 * * * *", async () => {
   }
 });
 
+// ✅ Cron job: shift and vacation bids (every 5 minutes; skip expired turns, close due bids)
+cron.schedule("*/5 * * * *", async () => {
+  try {
+    const { moved } = await advanceBids();
+    if (moved) console.log(`🗳️ Moved ${moved} bid(s) along`);
+  } catch (err) {
+    console.error("🚫 Error advancing bids:", err);
+  }
+});
+
 // ✅ Cron job: managers' morning summary (hourly at :10; sends at 6 a.m. facility time)
 cron.schedule("10 * * * *", async () => {
   try {
@@ -251,6 +265,9 @@ app.use("/api/v1/marketing", marketingRoutes);
 app.use("/api/v1/nl", nlRoutes);
 app.use("/api/v1/exports", exportRoutes);
 app.use("/api/v1/public", publicRoutes);
+app.use("/api/v1/bids", bidRoutes);
+app.use("/api/v1/pickup-requests", pickupRequestRoutes);
+app.use("/api/v1/special-assignments", specialAssignmentRoutes);
 app.use("/api/v1/hq", hqRoutes);
 
 // ✅ Global Error Handler

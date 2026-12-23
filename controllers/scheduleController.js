@@ -1098,6 +1098,8 @@ const getOpenCoverageForStaff = async ({ tenantId, staff, facilityConfig }) => {
     .filter((coverage) => coverage.remaining > 0);
 };
 
+const { requestPickupIfNeeded, markApprovalOnOpenShifts } = require("../utils/pickupApproval");
+
 exports.getOpenCoverageForMe = async (req, res, next) => {
   try {
     const facilityPreferences = await FacilityPreferences.findOne({
@@ -1110,7 +1112,7 @@ exports.getOpenCoverageForMe = async (req, res, next) => {
       facilityConfig,
     });
 
-    res.json(coverages);
+    res.json(await markApprovalOnOpenShifts({ tenantId: req.tenantId, staffId: req.user._id, prefs: facilityPreferences, coverages }));
   } catch (err) {
     next(err);
   }
@@ -1235,6 +1237,7 @@ const claimCoverageLocked = async ({ tenantId, coverageId, staff, source }) => {
     startTime: coverage.startTime,
     endTime: coverage.endTime,
     timezone: facilityPreferences?.facilityTimezone || "UTC",
+    otCode: coverage.otCode || null,
     notes:
       source === "callout" ? "Took a call-out shift" : "Picked up by staff member",
     status: "scheduled",
@@ -1262,6 +1265,11 @@ exports.claimCoverage = claimCoverage;
 
 exports.pickUpSchedule = async (req, res, next) => {
   try {
+    // Roles whose pickups need a supervisor (Facility Preferences → overtime):
+    // the request waits instead of taking the spot.
+    const pending = await requestPickupIfNeeded({ tenantId: req.tenantId, coverageId: req.body?.coverageId, staff: req.user, tenant: req.tenant });
+    if (pending) return res.status(pending.status).json(pending.body);
+
     const result = await claimCoverage({
       tenantId: req.tenantId,
       coverageId: req.body?.coverageId,
@@ -3198,9 +3206,17 @@ exports.createSchedule = async (req, res, next) => {
     }
 
     if (!isStaffRoleCompatible(staff, schedulePayload.role, facilityConfig)) {
-      return res.status(400).json({
-        message: "Staff role is not compatible with the scheduled role",
-      });
+      // Working out of class (e.g. an officer filling a sergeant's spot):
+      // allowed when asked for, and marked on the shift for pay and reports.
+      if (req.body?.outOfClass === true) {
+        schedulePayload.outOfClass = true;
+      } else {
+        return res.status(400).json({
+          message: "Staff role is not compatible with the scheduled role",
+          errorCode: "ROLE_MISMATCH",
+          hint: "To assign them out of class, send outOfClass: true.",
+        });
+      }
     }
 
     if (
@@ -3397,6 +3413,7 @@ const SCHEDULE_EDITABLE_FIELDS = [
   "notes",
   "status",
   "coverageId",
+  "otCode",
 ];
 const SCHEDULER_SETTABLE_STATUSES = new Set([
   "scheduled",
@@ -3413,6 +3430,9 @@ exports.updateSchedule = async (req, res, next) => {
     const updates = {};
     for (const key of SCHEDULE_EDITABLE_FIELDS) {
       if (req.body?.[key] !== undefined) updates[key] = req.body[key];
+    }
+    if (updates.otCode !== undefined) {
+      updates.otCode = updates.otCode ? String(updates.otCode).trim().toLowerCase().slice(0, 30) : null;
     }
     if (
       updates.status !== undefined &&

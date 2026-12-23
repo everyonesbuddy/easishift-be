@@ -15,6 +15,7 @@ const buildLimitedFacilityPreferencesView = (prefs) => {
     tenantId: prefs.tenantId,
     facilityTimezone: prefs.facilityTimezone,
     facilityTimezoneConfirmed: Boolean(prefs.facilityTimezoneConfirmed),
+    bidding: { enabled: Boolean(prefs.bidding?.enabled) },
     timeTracking: {
       enabled: Boolean(timeTracking.enabled),
       mode: timeTracking.mode || "open",
@@ -42,6 +43,7 @@ const buildSchedulingFacilityPreferencesView = (prefs) => {
     schedulingPattern: prefs.schedulingPattern || "balance",
     weeklyOvertimeThresholdHours: prefs.weeklyOvertimeThresholdHours ?? 40,
     fairnessLookbackDays: prefs.fairnessLookbackDays ?? 28,
+    bidding: { enabled: Boolean(prefs.bidding?.enabled) },
     timeTracking: {
       enabled: Boolean(prefs.timeTracking?.enabled),
       mode: prefs.timeTracking?.mode || "open",

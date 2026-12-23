@@ -272,6 +272,16 @@ const facilityPreferencesSchema = new mongoose.Schema(
       default: [],
     },
 
+    // ─── BIDDING ─────────────────────────────────────────────────────────────
+    /**
+     * Shift and vacation bidding (police / public safety). Off by default;
+     * the Police / public safety setup type turns it on. When off, the
+     * Bidding menu is hidden and the bidding endpoints refuse requests.
+     */
+    bidding: {
+      enabled: { type: Boolean, default: false },
+    },
+
     // ─── TIME TRACKING ───────────────────────────────────────────────────────
     /**
      * Optional tenant-level time tracking configuration.

@@ -58,3 +58,13 @@ test("presets: other 24/7 care teams (group homes, behavioral health, hospice ho
   const allowed = Tenant.schema.path("facilityType").enumValues;
   for (const type of FACILITY_TYPES) assert.ok(allowed.includes(type), `tenant accepts ${type}`);
 });
+
+test("police / public safety: police roles, 10-hour watches, and bidding on", () => {
+  const prefs = getPresetPreferences("police_public_safety");
+  assert.deepEqual(prefs.roleFamilies, ["officer", "sergeant", "lieutenant", "dispatcher"]);
+  assert.equal(prefs["bidding.enabled"], true);
+  const swing = prefs.shiftTypeDefinitions.find((d) => d.key === "evening").timeSlots[0];
+  assert.equal(swing.spansOvernight, true, "Watch II runs past midnight");
+  // Healthcare types leave bidding alone.
+  assert.equal(getPresetPreferences("assisted_living")["bidding.enabled"], undefined);
+});

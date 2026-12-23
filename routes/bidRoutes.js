@@ -5,8 +5,9 @@ const bids = require("../controllers/bidController");
 const auth = require("../middleware/authMiddleware");
 const tenant = require("../middleware/tenantMiddleware");
 const { requirePermission } = require("../middleware/roleMiddleware");
+const { requireBidding } = require("../middleware/biddingMiddleware");
 
-router.use(auth, tenant);
+router.use(auth, tenant, requireBidding);
 
 router.get("/", requirePermission("schedule.view"), bids.listBids);
 router.post("/", requirePermission("schedule.manage"), bids.createBid);

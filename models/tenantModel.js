@@ -50,6 +50,7 @@ const tenantSchema = new mongoose.Schema(
         "behavioral_health",
         "hospice_house",
         "home_care",
+        "police_public_safety",
         "other",
         null,
       ],

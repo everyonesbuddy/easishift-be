@@ -137,6 +137,30 @@ const PRESETS = Object.freeze({
       rule("night", "night_1", "caregiver", 1, 1),
     ],
   },
+  // Police and public safety: three 10-hour watches (4x10), overlapping at
+  // the changes. Turns on shift and vacation bidding.
+  police_public_safety: {
+    label: "Police / public safety",
+    roleFamilies: ["officer", "sergeant", "lieutenant", "dispatcher"],
+    shiftTypeDefinitions: [
+      { key: "day", label: "Watch I (days)", timeSlots: [slot("watch_1", "06:00", "16:00", "Watch I 6a–4p")] },
+      { key: "evening", label: "Watch II (swing)", timeSlots: [slot("watch_2", "15:00", "01:00", "Watch II 3p–1a")] },
+      { key: "night", label: "Watch III (nights)", timeSlots: [slot("watch_3", "21:00", "07:00", "Watch III 9p–7a")] },
+    ],
+    templateRules: [
+      rule("day", "watch_1", "officer", 6, 6),
+      rule("day", "watch_1", "sergeant", 1, 1),
+      rule("day", "watch_1", "lieutenant", 1, 0),
+      rule("day", "watch_1", "dispatcher", 2, 2),
+      rule("evening", "watch_2", "officer", 7, 8),
+      rule("evening", "watch_2", "sergeant", 1, 1),
+      rule("evening", "watch_2", "dispatcher", 2, 3),
+      rule("night", "watch_3", "officer", 5, 6),
+      rule("night", "watch_3", "sergeant", 1, 1),
+      rule("night", "watch_3", "dispatcher", 2, 2),
+    ],
+    features: { bidding: true },
+  },
   other: {
     label: "Other",
     roleFamilies: [],
@@ -159,6 +183,8 @@ const getPresetPreferences = (facilityType) => {
       ...def,
       timeSlots: def.timeSlots.map((s) => ({ ...s })),
     })),
+    // Industry features this type turns on (others leave them as they are).
+    ...(preset.features?.bidding ? { "bidding.enabled": true } : {}),
   };
 };
 

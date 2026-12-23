@@ -11,6 +11,7 @@ const FacilityPreferences = require("../models/facilityPreferencesModel");
 const { DateTime } = require("luxon");
 const bidding = require("../utils/bidding");
 const { notifyBidEvents, notifyResults } = require("../utils/bidJobs");
+const { biddingEnabled } = require("../middleware/biddingMiddleware");
 
 const PERSON_FIELDS = "name seniorityDate rank rankLevel badgeNumber roles status";
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
@@ -366,6 +367,8 @@ const staffView = (bid, staffId) => {
 
 exports.getMyBids = async (req, res, next) => {
   try {
+    // Bidding off: nothing to show on their page.
+    if (!(await biddingEnabled(req.tenantId))) return res.json([]);
     const bids = await Bid.find({
       tenantId: req.tenantId,
       status: { $in: ["open", "closed", "published"] },
@@ -382,6 +385,7 @@ exports.getMyBids = async (req, res, next) => {
 
 const myAct = (fn) => async (req, res, next) => {
   try {
+    if (!(await biddingEnabled(req.tenantId))) return res.status(403).json({ message: "Bidding is off", errorCode: "BIDDING_OFF" });
     if (!isId(req.params.id)) return res.status(404).json({ message: "Bid not found" });
     const bid = await Bid.findOne({ _id: req.params.id, tenantId: req.tenantId, "participants.staffId": req.user._id });
     if (!bid) return res.status(404).json({ message: "Bid not found" });

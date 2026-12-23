@@ -56,6 +56,15 @@ const industryForFacilityType = (facilityType) =>
 
 const normalizeIndustry = (value) => (INDUSTRY_KEYS.includes(value) ? value : "care");
 
+/**
+ * How a facility builds its schedule. One or the other, never both:
+ *  - "weekly": the scheduler builds each week (Weekly Needs, auto-fill).
+ *  - "bid":    people bid by seniority and the bid builds the roster.
+ * Stored as bidding.enabled so older records need no migration.
+ */
+const SCHEDULE_MODES = ["weekly", "bid"];
+const scheduleModeOf = (prefs) => (prefs?.bidding?.enabled ? "bid" : "weekly");
+
 /** Is a feature on for these preferences? (bidding keeps its own field.) */
 const featureOn = (prefs, key) => {
   if (!prefs) return false;
@@ -82,6 +91,8 @@ const industryDefaults = (industry, roleFamilies = []) => {
 };
 
 module.exports = {
+  SCHEDULE_MODES,
+  scheduleModeOf,
   INDUSTRIES,
   INDUSTRY_KEYS,
   FEATURES,

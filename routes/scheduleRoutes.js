@@ -22,6 +22,7 @@ const {
 
 const { markCallOut, undoCallOut } = require("../controllers/calloutController");
 const { requireFeature } = require("../middleware/planMiddleware");
+const { requireWeeklyMode } = require("../middleware/biddingMiddleware");
 const auth = require("../middleware/authMiddleware");
 const tenant = require("../middleware/tenantMiddleware");
 const { requirePermission } = require("../middleware/roleMiddleware");
@@ -42,6 +43,7 @@ router.post(
   "/auto-generate",
   requirePermission("schedule.manage"),
   requireFeature("autoFill"),
+  requireWeeklyMode,
   autoGenerateSchedule,
 );
 

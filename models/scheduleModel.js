@@ -66,6 +66,8 @@ const scheduleSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // Overtime code (e.g. "mandatory"); null = not overtime / not coded.
+    otCode: { type: String, default: null },
     // Set when a published shift bid put this shift on the roster.
     bidId: { type: mongoose.Schema.Types.ObjectId, ref: "Bid", default: null, index: true },
     notes: { type: String },

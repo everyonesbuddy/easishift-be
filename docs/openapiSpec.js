@@ -141,6 +141,11 @@ const ROUTES = [
   ["post", "/bids/{id}/pass", "Bidding", "Pass for the person picking now", { body: { staffId: "..." } }],
   ["post", "/bids/{id}/close", "Bidding", "Close an open bid early"],
   ["post", "/bids/{id}/publish", "Bidding", "Publish results to everyone; vacation picks become approved time off; shift bids with watches and a period build the roster"],
+
+  // ── Pickup approvals (roles that need a supervisor) ──────────────────────
+  ["get", "/pickup-requests", "Pickup approvals", "Open-shift pickups waiting for approval (status=pending|approved|denied)", { query: ["status"] }],
+  ["post", "/pickup-requests/{id}/approve", "Pickup approvals", "Approve: the shift is assigned as a normal pickup and the person is told"],
+  ["post", "/pickup-requests/{id}/deny", "Pickup approvals", "Decline, with an optional note; the person is told", { body: { note: "" } }],
   ["get", "/preferences/{staffId}", "Staff", "A staff member's preferences"],
   ["post", "/preferences/{staffId}", "Staff", "Set a staff member's preferences"],
 

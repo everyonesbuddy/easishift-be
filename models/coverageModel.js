@@ -61,6 +61,9 @@ const coverageSchema = new mongoose.Schema(
     },
 
     note: { type: String },
+    // Overtime code for this need (e.g. "voluntary"); shifts picked up or
+    // assigned from it carry it. Only used when overtime codes are on.
+    otCode: { type: String, default: null },
 
     // Where this row came from. "template" rows are generated per week from
     // the StaffingTemplate; "manual" rows were added by hand; "bid" rows were

@@ -81,3 +81,12 @@ test("industry: police setup turns on bidding, overtime codes and special assign
   assert.equal(featureOn({ overtime: { approvalRoles: ["dispatcher"] } }, "pickupApproval"), true);
   assert.equal(featureOn(null, "bidding"), false);
 });
+
+test("pickup approval: only the listed roles wait for a supervisor", () => {
+  const { needsApproval } = require("../utils/pickupApproval");
+  const prefs = { overtime: { approvalRoles: ["dispatcher"] } };
+  assert.equal(needsApproval(prefs, "dispatcher"), true);
+  assert.equal(needsApproval(prefs, "Dispatcher"), true);
+  assert.equal(needsApproval(prefs, "officer"), false, "patrol pickups are assigned right away");
+  assert.equal(needsApproval({}, "dispatcher"), false);
+});

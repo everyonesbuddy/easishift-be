@@ -6,6 +6,7 @@
 const mongoose = require("mongoose");
 const Coverage = require("../models/coverageModel");
 const Schedule = require("../models/scheduleModel");
+const TimeOff = require("../models/timeOffModel");
 const {
   buildShiftSlotLookup,
   buildWindowFromShiftSlot,
@@ -56,12 +57,49 @@ function planRoster(bid, people) {
   return out;
 }
 
+/** Does [start, end) overlap any of these { startTime, endTime } spans? */
+function overlapsAny(spans, start, end) {
+  if (!spans?.length) return false;
+  const s = new Date(start).getTime();
+  const e = new Date(end).getTime();
+  return spans.some((t) => new Date(t.startTime).getTime() < e && new Date(t.endTime).getTime() > s);
+}
+
+/** Approved time off for the people on these lines, around their dates. Map(staffId -> spans). */
+async function approvedTimeOffByStaff(tenantId, lines) {
+  const out = new Map();
+  if (!lines.length) return out;
+  const staffIds = [...new Set(lines.map((x) => String(x.staffId)))];
+  const keys = lines.map((x) => x.dateKey).sort();
+  // A day either side covers overnight shifts and time zones.
+  const from = new Date(`${addDaysToKey(keys[0], -1)}T00:00:00Z`);
+  const to = new Date(`${addDaysToKey(keys[keys.length - 1], 2)}T00:00:00Z`);
+  const rows = await TimeOff.find({
+    tenantId,
+    staffId: { $in: staffIds },
+    status: "approved",
+    startTime: { $lt: to },
+    endTime: { $gt: from },
+  })
+    .select("staffId startTime endTime")
+    .lean();
+  for (const r of rows) {
+    const k = String(r.staffId);
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push(r);
+  }
+  return out;
+}
+
 /**
  * Put shifts on the schedule for these lines: make sure each week exists
  * (Minimum Staffing rows), attach each shift to its watch's row for that day
  * (adding the row when the template has none), and skip anyone already
- * working then. lines: [{ staffId, dateKey, role, shiftType, shiftTag }].
- * extra: fields set on every shift (e.g. { bidId }). Returns { created, skipped, ids }.
+ * working or on approved time off then.
+ * lines: [{ staffId, dateKey, role, shiftType, shiftTag }].
+ * extra: fields set on every shift (e.g. { bidId }).
+ * Returns { created, skipped, skippedList, ids }; skippedList says who, which
+ * day and why: "time_off", "already_working" or "no_shift_time".
  */
 async function placeShifts({ tenantId, lines, extra = {}, source, byUserId, rowSource = "bid" }) {
   const settings = await getWeekSettings(tenantId);
@@ -72,13 +110,21 @@ async function placeShifts({ tenantId, lines, extra = {}, source, byUserId, rowS
   const weeks = new Set(lines.map((x) => weekStartFor(new Date(`${x.dateKey}T12:00:00Z`), timezone, weekStartsOn)));
   for (const weekStart of weeks) await ensureWeek({ tenantId, weekStart, settings });
 
-  let skipped = 0;
+  // Approved time off for everyone on these lines, loaded once.
+  const leave = await approvedTimeOffByStaff(tenantId, lines);
+
+  const skippedList = [];
+  const skip = (x, reason) => skippedList.push({ staffId: String(x.staffId), dateKey: x.dateKey, reason });
   const docs = [];
   for (const x of lines) {
     const date = dateKeyToCoverageDate(x.dateKey);
     const window = buildWindowFromShiftSlot({ date, shiftType: x.shiftType, shiftTag: x.shiftTag, slotLookup, facilityTimezone: timezone });
     if (window.error) {
-      skipped += 1;
+      skip(x, "no_shift_time");
+      continue;
+    }
+    if (overlapsAny(leave.get(String(x.staffId)), window.startTime, window.endTime)) {
+      skip(x, "time_off");
       continue;
     }
     const filter = { tenantId, date, role: x.role, unitArea: null, shiftType: x.shiftType, shiftTag: x.shiftTag, startTime: window.startTime, endTime: window.endTime };
@@ -95,7 +141,7 @@ async function placeShifts({ tenantId, lines, extra = {}, source, byUserId, rowS
       endTime: { $gt: window.startTime },
     });
     if (clash) {
-      skipped += 1;
+      skip(x, "already_working");
       continue;
     }
     docs.push({
@@ -120,19 +166,19 @@ async function placeShifts({ tenantId, lines, extra = {}, source, byUserId, rowS
     const made = await Schedule.insertMany(docs.slice(i, i + 500), { ordered: false });
     ids.push(...made.map((m) => m._id));
   }
-  return { created: ids.length, skipped, ids };
+  return { created: ids.length, skipped: skippedList.length, skippedList, ids };
 }
 
-/** Publish a shift bid's roster. Returns { created, skipped }. */
+/** Publish a shift bid's roster. Returns { created, skipped, skippedList }. */
 async function buildRoster({ bid, tenantId, people, byUserId }) {
-  const { created, skipped } = await placeShifts({
+  const { created, skipped, skippedList } = await placeShifts({
     tenantId,
     lines: planRoster(bid, people),
     extra: { bidId: bid._id },
     source: "bid",
     byUserId,
   });
-  return { created, skipped };
+  return { created, skipped, skippedList };
 }
 
-module.exports = { rosterProblem, planRoster, buildRoster, placeShifts, MAX_DAYS };
+module.exports = { rosterProblem, planRoster, buildRoster, placeShifts, overlapsAny, MAX_DAYS };

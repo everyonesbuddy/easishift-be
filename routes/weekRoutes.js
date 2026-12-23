@@ -13,6 +13,7 @@ const auth = require("../middleware/authMiddleware");
 const tenant = require("../middleware/tenantMiddleware");
 const { requirePermission } = require("../middleware/roleMiddleware");
 const { requireFeature } = require("../middleware/planMiddleware");
+const { requireWeeklyMode } = require("../middleware/biddingMiddleware");
 
 router.use(auth, tenant);
 
@@ -43,6 +44,7 @@ router.post(
   "/:weekStart/auto-fill",
   requirePermission("schedule.manage"),
   requireFeature("autoFill"),
+  requireWeeklyMode,
   autoFillWeek,
 );
 

@@ -20,4 +20,20 @@ const requireBidding = async (req, res, next) => {
   }
 };
 
-module.exports = { requireBidding, biddingEnabled };
+// Week-by-week building tools (auto-fill, auto-generate) are for facilities
+// that build the schedule each week. A bid facility's roster comes from the
+// bid, so these refuse with a clear message instead of mixing the two.
+const requireWeeklyMode = async (req, res, next) => {
+  try {
+    if (!(await biddingEnabled(req.tenantId))) return next();
+    return res.status(409).json({
+      errorCode: "SCHEDULE_MODE_BID",
+      message:
+        "This workspace builds its schedule by bid, so auto-fill is off. Fill open spots one at a time or post them as overtime, or switch to week by week in Facility Preferences.",
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+module.exports = { requireBidding, biddingEnabled, requireWeeklyMode };

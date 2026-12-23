@@ -13,6 +13,7 @@ const bidding = require("../utils/bidding");
 const { notifyBidEvents, notifyResults } = require("../utils/bidJobs");
 const { biddingEnabled } = require("../middleware/biddingMiddleware");
 const { rosterProblem, buildRoster } = require("../utils/bidRoster");
+const { removeShiftsDuringTimeOff } = require("../utils/timeOffShifts");
 
 const PERSON_FIELDS = "name seniorityDate rank rankLevel badgeNumber roles status";
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
@@ -300,6 +301,14 @@ exports.closeBid = act((bid, req) => {
   return events;
 });
 
+const publishNote = ({ timeOffCreated, removed, roster }) => {
+  if (timeOffCreated) {
+    return `${timeOffCreated} time-off records approved${removed ? `, ${removed} shifts on those days taken off the roster` : ""}`;
+  }
+  if (!roster) return "";
+  return `${roster.created} shifts put on the roster${roster.skipped ? `, ${roster.skipped} skipped (time off or already working)` : ""}`;
+};
+
 exports.publishBid = async (req, res, next) => {
   try {
     const bid = await load(req, res);
@@ -307,8 +316,10 @@ exports.publishBid = async (req, res, next) => {
     await settle(bid, req.tenant);
     if (bid.status !== "closed") return res.status(409).json({ message: "Close the bid before publishing results" });
 
-    // Vacation: each pick becomes approved time off (whole days, facility time).
+    // Vacation: each pick becomes approved time off (whole days, facility time),
+    // and the person comes off any shifts they already had on those days.
     let timeOffCreated = 0;
+    const removed = [];
     if (bid.kind === "vacation") {
       const prefs = await FacilityPreferences.findOne({ tenantId: req.tenantId }).select("facilityTimezone").lean();
       const zone = prefs?.facilityTimezone || "UTC";
@@ -330,6 +341,8 @@ exports.publishBid = async (req, res, next) => {
             reviewedAt: new Date(),
           });
           timeOffCreated += 1;
+          const freed = await removeShiftsDuringTimeOff({ tenantId: req.tenantId, staffId: p.staffId, startTime, endTime });
+          for (const f of freed) removed.push({ staffId: p.staffId, role: f.role, shiftType: f.shiftType, startTime: f.startTime, endTime: f.endTime });
         }
       }
     }
@@ -342,15 +355,21 @@ exports.publishBid = async (req, res, next) => {
       const ids = bid.participants.map((p) => p.staffId);
       const people = new Map((await User.find({ _id: { $in: ids } }).select("roles").lean()).map((u) => [String(u._id), u]));
       roster = await buildRoster({ bid, tenantId: req.tenantId, people, byUserId: req.user._id });
-      bid.roster = { builtAt: new Date(), created: roster.created, skipped: roster.skipped };
+      bid.roster = { builtAt: new Date(), created: roster.created, skipped: roster.skipped, skippedList: roster.skippedList.slice(0, 500) };
     }
+    if (bid.kind === "vacation") bid.removedShifts = removed.slice(0, 500);
 
     bid.status = "published";
     bid.publishedAt = new Date();
-    bid.history.push({ action: "published", byUserId: req.user._id, note: timeOffCreated ? `${timeOffCreated} time-off records approved` : roster ? `${roster.created} shifts put on the roster${roster.skipped ? `, ${roster.skipped} skipped (already working then)` : ""}` : "" });
+    bid.history.push({ action: "published", byUserId: req.user._id, note: publishNote({ timeOffCreated, removed: removed.length, roster }) });
     await bid.save();
     await notifyResults({ bid, tenant: req.tenant });
-    res.json({ ...(await view(bid)), timeOffCreated, roster });
+    res.json({
+      ...(await view(bid)),
+      timeOffCreated,
+      removedShifts: removed.length,
+      roster: roster ? { created: roster.created, skipped: roster.skipped } : null,
+    });
   } catch (err) {
     next(err);
   }

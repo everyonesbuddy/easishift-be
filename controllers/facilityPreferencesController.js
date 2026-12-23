@@ -2,6 +2,7 @@ const FacilityPreferences = require("../models/facilityPreferencesModel");
 const { DateTime } = require("luxon");
 const { hasPermission } = require("../config/authorization");
 const { hasFeature, requiredPlanFor, trialAvailable } = require("../config/plans");
+const { SCHEDULE_MODES, scheduleModeOf } = require("../config/industries");
 
 const isValidIanaZone = (value) =>
   DateTime.local().setZone(String(value || "").trim()).isValid;
@@ -17,6 +18,7 @@ const buildLimitedFacilityPreferencesView = (prefs) => {
     facilityTimezoneConfirmed: Boolean(prefs.facilityTimezoneConfirmed),
     industry: prefs.industry || "care",
     bidding: { enabled: Boolean(prefs.bidding?.enabled) },
+    scheduleMode: scheduleModeOf(prefs),
     overtime: { codesEnabled: Boolean(prefs.overtime?.codesEnabled), codes: prefs.overtime?.codes || [] },
     specialAssignments: { enabled: Boolean(prefs.specialAssignments?.enabled) },
     timeTracking: {
@@ -48,6 +50,7 @@ const buildSchedulingFacilityPreferencesView = (prefs) => {
     fairnessLookbackDays: prefs.fairnessLookbackDays ?? 28,
     industry: prefs.industry || "care",
     bidding: { enabled: Boolean(prefs.bidding?.enabled) },
+    scheduleMode: scheduleModeOf(prefs),
     overtime: {
       codesEnabled: Boolean(prefs.overtime?.codesEnabled),
       codes: prefs.overtime?.codes || [],
@@ -102,6 +105,15 @@ exports.upsertFacilityPreferences = async (req, res, next) => {
       facilityTimezoneConfirmed: _tzc,
       ...updates
     } = req.body;
+
+    // "How do you build the schedule?" is stored as bidding.enabled.
+    if (updates.scheduleMode !== undefined) {
+      if (!SCHEDULE_MODES.includes(updates.scheduleMode)) {
+        return res.status(400).json({ message: "scheduleMode must be weekly or bid" });
+      }
+      updates.bidding = { ...(updates.bidding || {}), enabled: updates.scheduleMode === "bid" };
+      delete updates.scheduleMode;
+    }
 
     const hasNestedTimeTrackingUpdate =
       updates.timeTracking && typeof updates.timeTracking === "object";

@@ -98,6 +98,33 @@ const bidSchema = new mongoose.Schema(
       builtAt: { type: Date, default: null },
       created: { type: Number, default: 0 },
       skipped: { type: Number, default: 0 },
+      // Who was left off the roster, which day and why (first 500).
+      skippedList: {
+        type: [
+          {
+            _id: false,
+            staffId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+            dateKey: String,
+            reason: { type: String, enum: ["time_off", "already_working", "no_shift_time"] },
+          },
+        ],
+        default: [],
+      },
+    },
+    // Vacation bids: shifts the person came off because they won that time
+    // off (first 500).
+    removedShifts: {
+      type: [
+        {
+          _id: false,
+          staffId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+          role: String,
+          shiftType: String,
+          startTime: Date,
+          endTime: Date,
+        },
+      ],
+      default: [],
     },
     openedAt: { type: Date, default: null },
     closedAt: { type: Date, default: null },

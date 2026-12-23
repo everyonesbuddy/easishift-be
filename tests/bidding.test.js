@@ -175,3 +175,28 @@ test("special assignment: checks the input and lists its working days", () => {
   assert.match(assignmentProblem({ ...a, endDate: "2027-07-01" }), /before/);
   assert.match(assignmentProblem({ ...a, name: " " }), /name/);
 });
+
+// ---------- Schedule mode and time off ----------
+const { scheduleModeOf, SCHEDULE_MODES } = require("../config/industries");
+const { overlapsAny } = require("../utils/bidRoster");
+
+test("schedule mode: one way to build the schedule, from bidding.enabled", () => {
+  assert.deepEqual(SCHEDULE_MODES, ["weekly", "bid"]);
+  assert.equal(scheduleModeOf(null), "weekly");
+  assert.equal(scheduleModeOf({}), "weekly");
+  assert.equal(scheduleModeOf({ bidding: { enabled: false } }), "weekly");
+  assert.equal(scheduleModeOf({ bidding: { enabled: true } }), "bid");
+});
+
+test("roster skips a shift that overlaps approved time off", () => {
+  const leave = [{ startTime: "2027-03-10T07:00:00Z", endTime: "2027-03-17T07:00:00Z" }];
+  // Inside the vacation.
+  assert.equal(overlapsAny(leave, "2027-03-12T14:00:00Z", "2027-03-13T00:00:00Z"), true);
+  // Overnight shift that starts before and runs into it.
+  assert.equal(overlapsAny(leave, "2027-03-10T04:00:00Z", "2027-03-10T14:00:00Z"), true);
+  // Ends exactly when the vacation starts: no overlap.
+  assert.equal(overlapsAny(leave, "2027-03-09T21:00:00Z", "2027-03-10T07:00:00Z"), false);
+  // After it.
+  assert.equal(overlapsAny(leave, "2027-03-17T07:00:00Z", "2027-03-17T17:00:00Z"), false);
+  assert.equal(overlapsAny(undefined, "2027-03-12T14:00:00Z", "2027-03-13T00:00:00Z"), false);
+});

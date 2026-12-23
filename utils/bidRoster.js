@@ -57,25 +57,24 @@ function planRoster(bid, people) {
 }
 
 /**
- * Write the roster: make sure each week exists (Minimum Staffing rows),
- * attach each shift to its watch's row for that day (adding the row when the
- * template has none), and skip anyone who already has a shift then.
- * Returns { created, skipped }.
+ * Put shifts on the schedule for these lines: make sure each week exists
+ * (Minimum Staffing rows), attach each shift to its watch's row for that day
+ * (adding the row when the template has none), and skip anyone already
+ * working then. lines: [{ staffId, dateKey, role, shiftType, shiftTag }].
+ * extra: fields set on every shift (e.g. { bidId }). Returns { created, skipped, ids }.
  */
-async function buildRoster({ bid, tenantId, people, byUserId }) {
+async function placeShifts({ tenantId, lines, extra = {}, source, byUserId, rowSource = "bid" }) {
   const settings = await getWeekSettings(tenantId);
   const { prefs, timezone, weekStartsOn } = settings;
   const slotLookup = buildShiftSlotLookup(prefs);
-  const plan = planRoster(bid, people);
 
   // Weeks first, so Minimum Staffing rows exist before we attach to them.
-  const weeks = new Set(plan.map((x) => weekStartFor(new Date(`${x.dateKey}T12:00:00Z`), timezone, weekStartsOn)));
+  const weeks = new Set(lines.map((x) => weekStartFor(new Date(`${x.dateKey}T12:00:00Z`), timezone, weekStartsOn)));
   for (const weekStart of weeks) await ensureWeek({ tenantId, weekStart, settings });
 
-  let created = 0;
   let skipped = 0;
   const docs = [];
-  for (const x of plan) {
+  for (const x of lines) {
     const date = dateKeyToCoverageDate(x.dateKey);
     const window = buildWindowFromShiftSlot({ date, shiftType: x.shiftType, shiftTag: x.shiftTag, slotLookup, facilityTimezone: timezone });
     if (window.error) {
@@ -85,7 +84,7 @@ async function buildRoster({ bid, tenantId, people, byUserId }) {
     const filter = { tenantId, date, role: x.role, unitArea: null, shiftType: x.shiftType, shiftTag: x.shiftTag, startTime: window.startTime, endTime: window.endTime };
     const row = await Coverage.findOneAndUpdate(
       filter,
-      { $setOnInsert: { ...filter, requiredCount: 0, source: "bid", overridden: false } },
+      { $setOnInsert: { ...filter, requiredCount: 0, source: rowSource, overridden: false } },
       { upsert: true, new: true },
     );
     const clash = await Schedule.exists({
@@ -101,7 +100,7 @@ async function buildRoster({ bid, tenantId, people, byUserId }) {
     }
     docs.push({
       tenantId,
-      staffId: new mongoose.Types.ObjectId(x.staffId),
+      staffId: new mongoose.Types.ObjectId(String(x.staffId)),
       coverageId: row._id,
       role: x.role,
       unitArea: null,
@@ -112,16 +111,28 @@ async function buildRoster({ bid, tenantId, people, byUserId }) {
       status: "scheduled",
       state: "published",
       timezone,
-      bidId: bid._id,
-      meta: { createdBy: byUserId || null, publishedAt: new Date(), source: "bid" },
+      ...extra,
+      meta: { createdBy: byUserId || null, publishedAt: new Date(), source },
     });
   }
+  const ids = [];
   for (let i = 0; i < docs.length; i += 500) {
-    const batch = docs.slice(i, i + 500);
-    await Schedule.insertMany(batch, { ordered: false });
-    created += batch.length;
+    const made = await Schedule.insertMany(docs.slice(i, i + 500), { ordered: false });
+    ids.push(...made.map((m) => m._id));
   }
+  return { created: ids.length, skipped, ids };
+}
+
+/** Publish a shift bid's roster. Returns { created, skipped }. */
+async function buildRoster({ bid, tenantId, people, byUserId }) {
+  const { created, skipped } = await placeShifts({
+    tenantId,
+    lines: planRoster(bid, people),
+    extra: { bidId: bid._id },
+    source: "bid",
+    byUserId,
+  });
   return { created, skipped };
 }
 
-module.exports = { rosterProblem, planRoster, buildRoster, MAX_DAYS };
+module.exports = { rosterProblem, planRoster, buildRoster, placeShifts, MAX_DAYS };

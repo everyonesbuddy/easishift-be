@@ -66,8 +66,12 @@ const scheduleSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // Working a role they don't hold (e.g. an officer as acting sergeant).
+    outOfClass: { type: Boolean, default: false },
     // Overtime code (e.g. "mandatory"); null = not overtime / not coded.
     otCode: { type: String, default: null },
+    // Set when a special assignment put this shift on the schedule.
+    specialAssignmentId: { type: mongoose.Schema.Types.ObjectId, ref: "SpecialAssignment", default: null, index: true },
     // Set when a published shift bid put this shift on the roster.
     bidId: { type: mongoose.Schema.Types.ObjectId, ref: "Bid", default: null, index: true },
     notes: { type: String },

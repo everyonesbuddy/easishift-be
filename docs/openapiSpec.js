@@ -146,6 +146,11 @@ const ROUTES = [
   ["get", "/pickup-requests", "Pickup approvals", "Open-shift pickups waiting for approval (status=pending|approved|denied)", { query: ["status"] }],
   ["post", "/pickup-requests/{id}/approve", "Pickup approvals", "Approve: the shift is assigned as a normal pickup and the person is told"],
   ["post", "/pickup-requests/{id}/deny", "Pickup approvals", "Decline, with an optional note; the person is told", { body: { note: "" } }],
+
+  // ── Special assignments ──────────────────────────────────────────────────
+  ["get", "/special-assignments", "Special assignments", "Special assignments (status=active|ended|cancelled)", { query: ["status"] }],
+  ["post", "/special-assignments", "Special assignments", "Put someone on a temporary assignment: their regular shifts in the period come off (spots open up) and the assignment's shifts go on", { body: { staffId: "...", name: "Beach team detail", startDate: "2027-07-01", endDate: "2027-07-07", shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4, 5], role: null } }],
+  ["post", "/special-assignments/{id}/end", "Special assignments", "End early (endDate = last day kept) or cancel (cancel: true); the regular shifts it replaced from then go back", { body: { endDate: "2027-07-03" } }],
   ["get", "/preferences/{staffId}", "Staff", "A staff member's preferences"],
   ["post", "/preferences/{staffId}", "Staff", "Set a staff member's preferences"],
 

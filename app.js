@@ -46,6 +46,7 @@ const exportRoutes = require("./routes/exportRoutes");
 const publicRoutes = require("./routes/publicRoutes");
 const bidRoutes = require("./routes/bidRoutes");
 const pickupRequestRoutes = require("./routes/pickupRequestRoutes");
+const specialAssignmentRoutes = require("./routes/specialAssignmentRoutes");
 const { advanceBids } = require("./utils/bidJobs");
 const swaggerUi = require("swagger-ui-express");
 const buildOpenApiSpec = require("./docs/openapiSpec");
@@ -266,6 +267,7 @@ app.use("/api/v1/exports", exportRoutes);
 app.use("/api/v1/public", publicRoutes);
 app.use("/api/v1/bids", bidRoutes);
 app.use("/api/v1/pickup-requests", pickupRequestRoutes);
+app.use("/api/v1/special-assignments", specialAssignmentRoutes);
 app.use("/api/v1/hq", hqRoutes);
 
 // ✅ Global Error Handler

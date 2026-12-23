@@ -3206,9 +3206,17 @@ exports.createSchedule = async (req, res, next) => {
     }
 
     if (!isStaffRoleCompatible(staff, schedulePayload.role, facilityConfig)) {
-      return res.status(400).json({
-        message: "Staff role is not compatible with the scheduled role",
-      });
+      // Working out of class (e.g. an officer filling a sergeant's spot):
+      // allowed when asked for, and marked on the shift for pay and reports.
+      if (req.body?.outOfClass === true) {
+        schedulePayload.outOfClass = true;
+      } else {
+        return res.status(400).json({
+          message: "Staff role is not compatible with the scheduled role",
+          errorCode: "ROLE_MISMATCH",
+          hint: "To assign them out of class, send outOfClass: true.",
+        });
+      }
     }
 
     if (

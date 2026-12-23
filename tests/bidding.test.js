@@ -163,3 +163,15 @@ test("roster: each person goes on their watch's days for the whole period", () =
   assert.match(rosterProblem({ ...bid, slots: [{ _id: "x" }] }), /watch and days/);
   assert.match(rosterProblem({ ...bid, rosterStart: null }), /roster period/);
 });
+
+test("special assignment: checks the input and lists its working days", () => {
+  const { assignmentProblem, assignmentLines } = require("../utils/specialAssignments");
+  const a = { staffId: "off", name: "Beach detail", startDate: "2027-07-04", endDate: "2027-07-10", shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4, 5] };
+  assert.equal(assignmentProblem(a), null);
+  const lines = assignmentLines(a, "officer");
+  assert.equal(lines.length, 5, "Mon-Fri of that week");
+  assert.equal(lines[0].dateKey, "2027-07-05");
+  assert.match(assignmentProblem({ ...a, daysOfWeek: [] }), /days/);
+  assert.match(assignmentProblem({ ...a, endDate: "2027-07-01" }), /before/);
+  assert.match(assignmentProblem({ ...a, name: " " }), /name/);
+});

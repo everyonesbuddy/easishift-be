@@ -13,6 +13,7 @@ const schedule = require("../controllers/scheduleController");
 const timeOff = require("../controllers/timeOffController");
 const preferences = require("../controllers/preferencesController");
 const timeTracking = require("../controllers/timeTrackingController");
+const bids = require("../controllers/bidController");
 
 router.use(
   rateLimit({
@@ -73,5 +74,10 @@ router.post("/clock-in", requireFeature("timeClock"), timeTracking.clockIn);
 router.post("/breaks/start", requireFeature("timeClock"), timeTracking.startBreak);
 router.post("/breaks/end", requireFeature("timeClock"), timeTracking.endBreak);
 router.post("/clock-out", requireFeature("timeClock"), timeTracking.clockOut);
+
+// Shift and vacation bidding
+router.get("/bids", bids.getMyBids);
+router.post("/bids/:id/pick", bids.pickMine);
+router.post("/bids/:id/pass", bids.passMine);
 
 module.exports = router;

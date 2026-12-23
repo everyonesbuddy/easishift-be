@@ -129,6 +129,18 @@ const ROUTES = [
   ["get", "/timeoff", "Requests", "Time-off requests"],
   ["post", "/timeoff", "Requests", "Request time off", { body: { startDate: "2026-10-25", endDate: "2026-10-26", reason: "" } }],
   ["patch", "/timeoff/{id}/review", "Requests", "Approve / deny time off", { body: { status: "approved" } }],
+
+  // ── Bidding (shift and vacation) ─────────────────────────────────────────
+  ["get", "/bids", "Bidding", "Shift and vacation bids (query kind=shift|vacation)", { query: ["kind"] }],
+  ["post", "/bids", "Bidding", "Create a draft bid: slots, who's in (staffIds, in order), priority rule (seniority, rank, badge, name; manual keeps the saved order), turn time, picks per person (vacation)", { body: { kind: "shift", name: "Patrol: Spring 2027 rotation", slots: [{ name: "Watch I · days", detail: "6:00 AM – 4:00 PM, 4x10", capacity: 5 }], rule: { order: ["seniority", "badge"] }, turnMinutes: 240, closesAt: "2027-01-30T17:00:00-08:00", staffIds: ["..."] } }],
+  ["get", "/bids/{id}", "Bidding", "A bid: slots with spots left, pick order, picks, history"],
+  ["patch", "/bids/{id}", "Bidding", "Edit a draft bid (once open, only closesAt)", { body: { rule: { order: ["rank", "seniority"] } } }],
+  ["delete", "/bids/{id}", "Bidding", "Delete a draft bid"],
+  ["post", "/bids/{id}/open", "Bidding", "Open the bid: set the pick order and text the first person"],
+  ["post", "/bids/{id}/pick", "Bidding", "Supervisor picks for the person picking now or someone skipped", { body: { staffId: "...", slotId: "..." } }],
+  ["post", "/bids/{id}/pass", "Bidding", "Pass for the person picking now", { body: { staffId: "..." } }],
+  ["post", "/bids/{id}/close", "Bidding", "Close an open bid early"],
+  ["post", "/bids/{id}/publish", "Bidding", "Publish results to everyone; vacation picks become approved time off"],
   ["get", "/preferences/{staffId}", "Staff", "A staff member's preferences"],
   ["post", "/preferences/{staffId}", "Staff", "Set a staff member's preferences"],
 
@@ -187,6 +199,9 @@ const ROUTES = [
   ["post", "/s/{token}/schedules/{id}/call-out", "Staff link", "I can't make this shift", { auth: "link", body: { reason: "" } }],
   ["get", "/s/{token}/time-off", "Staff link", "My time-off requests", { auth: "link" }],
   ["post", "/s/{token}/time-off", "Staff link", "Request time off (whole days)", { auth: "link", body: { startDate: "2026-10-25", endDate: "2026-10-26", reason: "" } }],
+  ["get", "/s/{token}/bids", "Staff link", "Bids I'm in: my place in line, my turn, slots left", { auth: "link" }],
+  ["post", "/s/{token}/bids/{id}/pick", "Staff link", "Pick a slot on my turn", { auth: "link", body: { slotId: "..." } }],
+  ["post", "/s/{token}/bids/{id}/pass", "Staff link", "Pass on my turn", { auth: "link" }],
   ["get", "/s/{token}/preferences", "Staff link", "My preferences", { auth: "link" }],
   ["post", "/s/{token}/preferences", "Staff link", "Save my preferences", { auth: "link" }],
   ["get", "/s/{token}/messages", "Staff link", "Messages to me", { auth: "link", plan: "starter" }],

@@ -20,6 +20,13 @@ const slotSchema = new mongoose.Schema(
     startDate: { type: String, default: null },
     endDate: { type: String, default: null },
     color: { type: String, default: null },
+    // Shift slots: what goes on the roster when results are published.
+    // The watch (a shift from Facility Preferences), the days it works
+    // (0 = Sunday) and the role (blank = each person's own role).
+    shiftType: { type: String, default: null },
+    shiftTag: { type: String, default: null },
+    daysOfWeek: { type: [Number], default: [] },
+    role: { type: String, default: null },
   },
   { _id: true },
 );
@@ -84,6 +91,14 @@ const bidSchema = new mongoose.Schema(
     slots: { type: [slotSchema], default: [] },
     participants: { type: [participantSchema], default: [] },
     closesAt: { type: Date, default: null },
+    // Shift bids: the period the roster covers (YYYY-MM-DD, facility dates).
+    rosterStart: { type: String, default: null },
+    rosterEnd: { type: String, default: null },
+    roster: {
+      builtAt: { type: Date, default: null },
+      created: { type: Number, default: 0 },
+      skipped: { type: Number, default: 0 },
+    },
     openedAt: { type: Date, default: null },
     closedAt: { type: Date, default: null },
     publishedAt: { type: Date, default: null },

@@ -132,7 +132,7 @@ const ROUTES = [
 
   // ── Bidding (shift and vacation) ─────────────────────────────────────────
   ["get", "/bids", "Bidding", "Shift and vacation bids (query kind=shift|vacation)", { query: ["kind"] }],
-  ["post", "/bids", "Bidding", "Create a draft bid: slots, who's in (staffIds, in order), priority rule (seniority, rank, badge, name; manual keeps the saved order), turn time, picks per person (vacation)", { body: { kind: "shift", name: "Patrol: Spring 2027 rotation", slots: [{ name: "Watch I · days", detail: "6:00 AM – 4:00 PM, 4x10", capacity: 5 }], rule: { order: ["seniority", "badge"] }, turnMinutes: 240, closesAt: "2027-01-30T17:00:00-08:00", staffIds: ["..."] } }],
+  ["post", "/bids", "Bidding", "Create a draft bid: slots, who's in (staffIds, in order), priority rule (seniority, rank, badge, name; manual keeps the saved order), turn time, picks per person (vacation). Shift slots can carry shiftType/shiftTag, daysOfWeek (0 = Sunday) and role, with rosterStart/rosterEnd on the bid: publishing then puts everyone on the roster", { body: { kind: "shift", name: "Patrol: Spring 2027 rotation", rosterStart: "2027-02-07", rosterEnd: "2027-08-07", slots: [{ name: "Watch I · days", detail: "6:00 AM – 4:00 PM, 4x10", capacity: 5, shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4] }], rule: { order: ["seniority", "badge"] }, turnMinutes: 240, closesAt: "2027-01-30T17:00:00-08:00", staffIds: ["..."] } }],
   ["get", "/bids/{id}", "Bidding", "A bid: slots with spots left, pick order, picks, history"],
   ["patch", "/bids/{id}", "Bidding", "Edit a draft bid (once open, only closesAt)", { body: { rule: { order: ["rank", "seniority"] } } }],
   ["delete", "/bids/{id}", "Bidding", "Delete a draft bid"],
@@ -140,7 +140,7 @@ const ROUTES = [
   ["post", "/bids/{id}/pick", "Bidding", "Supervisor picks for the person picking now or someone skipped", { body: { staffId: "...", slotId: "..." } }],
   ["post", "/bids/{id}/pass", "Bidding", "Pass for the person picking now", { body: { staffId: "..." } }],
   ["post", "/bids/{id}/close", "Bidding", "Close an open bid early"],
-  ["post", "/bids/{id}/publish", "Bidding", "Publish results to everyone; vacation picks become approved time off"],
+  ["post", "/bids/{id}/publish", "Bidding", "Publish results to everyone; vacation picks become approved time off; shift bids with watches and a period build the roster"],
   ["get", "/preferences/{staffId}", "Staff", "A staff member's preferences"],
   ["post", "/preferences/{staffId}", "Staff", "Set a staff member's preferences"],
 

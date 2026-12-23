@@ -132,3 +132,34 @@ test("manual order is kept as saved", () => {
   b.openBid(bid, people);
   assert.equal(b.current(bid).staffId, "t");
 });
+
+test("roster: each person goes on their watch's days for the whole period", () => {
+  const { planRoster, rosterProblem } = require("../utils/bidRoster");
+  const bid = {
+    kind: "shift",
+    rosterStart: "2027-02-07", // Sunday
+    rosterEnd: "2027-02-20", // two weeks
+    slots: [
+      { _id: "w1", name: "Watch I", capacity: 2, shiftType: "day", shiftTag: "watch_1", daysOfWeek: [1, 2, 3, 4] },
+      { _id: "beach", name: "Beach team", capacity: 1, shiftType: "day", shiftTag: "watch_1", daysOfWeek: [5, 6, 0], role: "officer" },
+      { _id: "x", name: "No pattern", capacity: 1 },
+    ],
+    participants: [
+      { staffId: "sgt", picks: [{ slotId: "w1" }] },
+      { staffId: "off", picks: [{ slotId: "beach" }] },
+      { staffId: "none", picks: [{ slotId: "x" }] },
+    ],
+  };
+  assert.equal(rosterProblem(bid), null);
+  const people = new Map([["sgt", { roles: ["sergeant"] }], ["off", { roles: ["officer"] }], ["none", { roles: ["officer"] }]]);
+  const plan = planRoster(bid, people);
+  const sgt = plan.filter((x) => x.staffId === "sgt");
+  assert.equal(sgt.length, 8, "Mon-Thu for two weeks");
+  assert.equal(sgt[0].dateKey, "2027-02-08");
+  assert.equal(sgt[0].role, "sergeant", "blank slot role = their own role");
+  assert.equal(plan.filter((x) => x.staffId === "off").length, 6, "Fri-Sun for two weeks");
+  assert.equal(plan.filter((x) => x.staffId === "none").length, 0, "a slot with no watch puts nothing on the roster");
+  assert.match(rosterProblem({ ...bid, rosterEnd: "2027-01-01" }), /ends before/);
+  assert.match(rosterProblem({ ...bid, slots: [{ _id: "x" }] }), /watch and days/);
+  assert.match(rosterProblem({ ...bid, rosterStart: null }), /roster period/);
+});

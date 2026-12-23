@@ -63,10 +63,11 @@ const coverageSchema = new mongoose.Schema(
     note: { type: String },
 
     // Where this row came from. "template" rows are generated per week from
-    // the StaffingTemplate; "manual" rows were added by hand.
+    // the StaffingTemplate; "manual" rows were added by hand; "bid" rows were
+    // added when a shift bid's roster needed a watch the template doesn't have.
     source: {
       type: String,
-      enum: ["template", "manual"],
+      enum: ["template", "manual", "bid"],
       default: "manual",
     },
     templateRuleId: {

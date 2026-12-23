@@ -66,6 +66,8 @@ const scheduleSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // Set when a published shift bid put this shift on the roster.
+    bidId: { type: mongoose.Schema.Types.ObjectId, ref: "Bid", default: null, index: true },
     notes: { type: String },
     timezone: { type: String, default: "UTC" }, // IANA timezone, for display + auditing
     // Draft until the week is published; staff only ever see "published".

@@ -12,6 +12,7 @@ const { DateTime } = require("luxon");
 const bidding = require("../utils/bidding");
 const { notifyBidEvents, notifyResults } = require("../utils/bidJobs");
 const { biddingEnabled } = require("../middleware/biddingMiddleware");
+const { rosterProblem, buildRoster } = require("../utils/bidRoster");
 
 const PERSON_FIELDS = "name seniorityDate rank rankLevel badgeNumber roles status";
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
@@ -33,6 +34,15 @@ const cleanSlots = (input, kind) => {
       endDate: null,
     };
     if (raw?._id && isId(raw._id)) slot._id = raw._id;
+    if (kind === "shift") {
+      // Optional: the watch, days and role this slot puts on the roster.
+      slot.shiftType = raw?.shiftType ? String(raw.shiftType).slice(0, 40) : null;
+      slot.shiftTag = raw?.shiftTag ? String(raw.shiftTag).slice(0, 40) : null;
+      const days = Array.isArray(raw?.daysOfWeek) ? raw.daysOfWeek.map(Number) : [];
+      if (days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return { error: `'${name}' has an invalid day (0 = Sunday ... 6 = Saturday)` };
+      slot.daysOfWeek = [...new Set(days)].sort();
+      slot.role = raw?.role ? String(raw.role).trim().toLowerCase().slice(0, 40) : null;
+    }
     if (kind === "vacation") {
       const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
       if (!ok(raw?.startDate) || !ok(raw?.endDate) || raw.endDate < raw.startDate) {
@@ -69,6 +79,13 @@ const applyDraftFields = async (bid, body, tenantId) => {
     const n = Number(body.picksPerPerson);
     if (!Number.isInteger(n) || n < 1 || n > 20) return "picksPerPerson must be 1 to 20";
     bid.picksPerPerson = bid.kind === "shift" ? 1 : n;
+  }
+  for (const key of ["rosterStart", "rosterEnd"]) {
+    if (body[key] !== undefined) {
+      if (body[key] === null || body[key] === "") bid[key] = null;
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body[key]))) return `${key} must be YYYY-MM-DD`;
+      else bid[key] = String(body[key]);
+    }
   }
   if (body.closesAt !== undefined) {
     if (body.closesAt === null || body.closesAt === "") bid.closesAt = null;
@@ -317,12 +334,23 @@ exports.publishBid = async (req, res, next) => {
       }
     }
 
+    // Shift bids with watches and a period: put everyone on the roster.
+    let roster = null;
+    if (bid.kind === "shift" && (bid.rosterStart || bid.slots.some((s) => s.shiftType))) {
+      const problem = rosterProblem(bid);
+      if (problem) return res.status(400).json({ message: `Can't build the roster: ${problem}.` });
+      const ids = bid.participants.map((p) => p.staffId);
+      const people = new Map((await User.find({ _id: { $in: ids } }).select("roles").lean()).map((u) => [String(u._id), u]));
+      roster = await buildRoster({ bid, tenantId: req.tenantId, people, byUserId: req.user._id });
+      bid.roster = { builtAt: new Date(), created: roster.created, skipped: roster.skipped };
+    }
+
     bid.status = "published";
     bid.publishedAt = new Date();
-    bid.history.push({ action: "published", byUserId: req.user._id, note: timeOffCreated ? `${timeOffCreated} time-off records approved` : "" });
+    bid.history.push({ action: "published", byUserId: req.user._id, note: timeOffCreated ? `${timeOffCreated} time-off records approved` : roster ? `${roster.created} shifts put on the roster${roster.skipped ? `, ${roster.skipped} skipped (already working then)` : ""}` : "" });
     await bid.save();
     await notifyResults({ bid, tenant: req.tenant });
-    res.json({ ...(await view(bid)), timeOffCreated });
+    res.json({ ...(await view(bid)), timeOffCreated, roster });
   } catch (err) {
     next(err);
   }

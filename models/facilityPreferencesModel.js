@@ -272,6 +272,34 @@ const facilityPreferencesSchema = new mongoose.Schema(
       default: [],
     },
 
+    // ─── INDUSTRY ────────────────────────────────────────────────────────────
+    /**
+     * care (healthcare, senior living) or public_safety (police, 911, fire).
+     * Sets the words and menu in the app and which features start on.
+     * Set from the setup facility type; changeable in Facility Preferences.
+     */
+    industry: {
+      type: String,
+      enum: ["care", "public_safety"],
+      default: "care",
+    },
+
+    // ─── OVERTIME ────────────────────────────────────────────────────────────
+    overtime: {
+      // Tag overtime shifts with a code (Voluntary, Mandatory, ...).
+      codesEnabled: { type: Boolean, default: false },
+      codes: { type: [String], default: [] },
+      // Open-shift pickups by these roles wait for a supervisor's approval;
+      // everyone else's are assigned right away.
+      approvalRoles: { type: [String], default: [] },
+    },
+
+    // ─── SPECIAL ASSIGNMENTS ─────────────────────────────────────────────────
+    // A temporary assignment that replaces someone's regular shifts for a period.
+    specialAssignments: {
+      enabled: { type: Boolean, default: false },
+    },
+
     // ─── BIDDING ─────────────────────────────────────────────────────────────
     /**
      * Shift and vacation bidding (police / public safety). Off by default;

@@ -138,7 +138,8 @@ const PRESETS = Object.freeze({
     ],
   },
   // Police and public safety: three 10-hour watches (4x10), overlapping at
-  // the changes. Turns on shift and vacation bidding.
+  // the changes. Its industry (public safety) turns on bidding, overtime
+  // codes and special assignments.
   police_public_safety: {
     label: "Police / public safety",
     roleFamilies: ["officer", "sergeant", "lieutenant", "dispatcher"],
@@ -159,7 +160,6 @@ const PRESETS = Object.freeze({
       rule("night", "watch_3", "sergeant", 1, 1),
       rule("night", "watch_3", "dispatcher", 2, 2),
     ],
-    features: { bidding: true },
   },
   other: {
     label: "Other",
@@ -183,8 +183,6 @@ const getPresetPreferences = (facilityType) => {
       ...def,
       timeSlots: def.timeSlots.map((s) => ({ ...s })),
     })),
-    // Industry features this type turns on (others leave them as they are).
-    ...(preset.features?.bidding ? { "bidding.enabled": true } : {}),
   };
 };
 

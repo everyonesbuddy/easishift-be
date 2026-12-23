@@ -59,12 +59,25 @@ test("presets: other 24/7 care teams (group homes, behavioral health, hospice ho
   for (const type of FACILITY_TYPES) assert.ok(allowed.includes(type), `tenant accepts ${type}`);
 });
 
-test("police / public safety: police roles, 10-hour watches, and bidding on", () => {
+test("police / public safety: police roles, 10-hour watches", () => {
   const prefs = getPresetPreferences("police_public_safety");
   assert.deepEqual(prefs.roleFamilies, ["officer", "sergeant", "lieutenant", "dispatcher"]);
-  assert.equal(prefs["bidding.enabled"], true);
   const swing = prefs.shiftTypeDefinitions.find((d) => d.key === "evening").timeSlots[0];
   assert.equal(swing.spansOvernight, true, "Watch II runs past midnight");
-  // Healthcare types leave bidding alone.
-  assert.equal(getPresetPreferences("assisted_living")["bidding.enabled"], undefined);
+});
+
+test("industry: police setup turns on bidding, overtime codes and special assignments; care leaves them off", () => {
+  const { industryDefaults, industryForFacilityType, featureOn } = require("../config/industries");
+  assert.equal(industryForFacilityType("police_public_safety"), "public_safety");
+  assert.equal(industryForFacilityType("skilled_nursing"), "care");
+  const police = industryDefaults("public_safety", ["officer", "sergeant", "dispatcher"]);
+  assert.equal(police.industry, "public_safety");
+  assert.equal(police["bidding.enabled"], true);
+  assert.deepEqual(police["overtime.codes"], ["voluntary", "mandatory", "dedicated", "comp"]);
+  assert.deepEqual(police["overtime.approvalRoles"], ["dispatcher"], "dispatch pickups need approval; patrol's don't");
+  const care = industryDefaults("care", ["cna"]);
+  assert.equal(care["bidding.enabled"], false);
+  assert.equal(care["specialAssignments.enabled"], false);
+  assert.equal(featureOn({ overtime: { approvalRoles: ["dispatcher"] } }, "pickupApproval"), true);
+  assert.equal(featureOn(null, "bidding"), false);
 });

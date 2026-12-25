@@ -14,8 +14,7 @@ const blog = require("../utils/hq/blog");
 const HqContentItem = require("../models/hqContentItemModel");
 const HqFacility = require("../models/hqFacilityModel");
 const HqContact = require("../models/hqContactModel");
-const HqFbGroup = require("../models/hqFbGroupModel");
-const HqFbPerson = require("../models/hqFbPersonModel");
+const SavingsSnapshot = require("../models/savingsSnapshotModel");
 const { lastWeeks, dayToDate } = require("../utils/hq/weeks");
 const plan = require("../utils/hq/weekPlan");
 
@@ -28,14 +27,12 @@ async function context(now) {
   const { lastTouchMap, blogPosts } = require("./hqController");
   await ensureSeeded();
   const week = lastWeeks(1, now)[0];
-  const [plays, items, allFacilities, allContacts, lastTouch, groups, people] = await Promise.all([
-    HqPlaybookPlay.find({ active: true }).sort({ order: 1, createdAt: 1 }).lean(),
+  const [plays, items, allFacilities, allContacts, lastTouch] = await Promise.all([
+    HqPlaybookPlay.find({ active: true, archived: { $ne: true } }).sort({ order: 1, createdAt: 1 }).lean(),
     HqContentItem.find({}).select("title status playId publishedAt dueDate channel format audience url notes owner").lean(),
-    HqFacility.find({}).select("name accountType placeholder group buildingsInGroup website city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId test").lean(),
+    HqFacility.find({}).select("name accountType placeholder group buildingsInGroup website domain city state tier stage nextDate nextStep lastCallDate frontDeskPhone scheduler tenantId test").lean(),
     HqContact.find({ leftAt: null }).select("name title role email phone linkedin facilityId facilityName group test").lean(), // people who left are off every list
     lastTouchMap(),
-    HqFbGroup.find({}).lean(),
-    HqFbPerson.find({}).lean(),
   ]);
   // Test records (marked on the facility or the person) are off every list.
   const testFacilities = new Set((allFacilities || []).filter((f) => f.test).map((f) => String(f._id)));
@@ -55,7 +52,7 @@ async function context(now) {
   const acts = await HqActivity.find({ at: { $gte: new Date(now - 180 * 86400000) }, $or: [{ playId: { $in: peoplePlays } }, { outcome: { $in: [...plan.STOP] } }] })
     .select("playId facilityId contactId at kind step outcome nextDate notes")
     .lean();
-  const ctx = { week, plays, items, facilities, contacts, lastTouch, groups, people, counts, now, acts, stopped: plan.stoppedIds(acts, now), posts, spanOf, recent };
+  const ctx = { week, plays, items, facilities, contacts, lastTouch, counts, now, acts, stopped: plan.stoppedIds(acts, now), posts, spanOf, recent };
   // Groups we're already in: their other facilities are worked in "Grow inside a group", not the first-facility lists.
   ctx.groupList = await groupTodosFor(ctx);
   ctx.expanding = require("../utils/hq/groups").expandingIds(ctx.groupList, contacts);
@@ -171,14 +168,12 @@ async function view(doc, ctx) {
     return Math.min(6, Math.floor((t - new Date(ctx.week.start)) / 86400000));
   };
   const acts = await HqActivity.find({ playId: { $in: ctx.plays.map((p) => p._id) }, at: { $gte: ctx.week.start, $lt: ctx.week.end } })
-    .select("playId facilityId contactId at fbGroupId fbPersonId fbAction step outcome")
+    .select("playId facilityId contactId at step outcome")
     .lean();
   const actById = new Map((await HqActivity.find({ _id: { $in: doc.items.filter((t) => t.activityId).map((t) => t.activityId) } }).select("_id outcome nextDate").lean()).map((a) => [String(a._id), a]));
   const actIds = new Set(actById.keys());
   const loggedFor = (t) =>
-    t.kind === "fbgroup" || t.kind === "fbperson"
-      ? acts.find((a) => a.fbAction === t.action && String(t.kind === "fbgroup" ? a.fbGroupId : a.fbPersonId) === String(t.refId))
-      : acts.find(
+    acts.find(
           (a) =>
             String(a.playId) === String(t.playId) &&
             (t.kind === "contact" ? String(a.contactId) === String(t.refId) : String(a.facilityId) === String(t.refId)) &&
@@ -214,7 +209,7 @@ async function view(doc, ctx) {
   };
   const live = (t) => liveNames(t, facById, contactById);
   const todo = (t) => {
-    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, stage: t.stage || "", ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.kind === "fbgroup" || t.kind === "fbperson" ? require("../utils/hq/facebook").fullUrl(t.url) : t.url || "", ...live(t) };
+    const base = { _id: String(t._id), playId: t.playId ? String(t.playId) : null, kind: t.kind, refId: t.refId ? String(t.refId) : null, facilityId: t.facilityId ? String(t.facilityId) : null, title: t.title, detail: t.detail, phone: t.phone, email: t.email, day: t.day, added: t.added, action: t.action || "", step: t.step || null, reason: t.reason || "", fkey: t.fkey || "", known: t.kind === "facility" || t.kind === "contact" ? knownOf(t) : null, stage: t.stage || "", ...(t.kind === "facility" && !t.phone && !t.email ? livePhone(t) : {}), url: t.url || "", ...live(t) };
     if (t.kind === "content") {
       const i = itemById.get(String(t.refId));
       if (!i) return null; // the piece was deleted
@@ -240,7 +235,8 @@ async function view(doc, ctx) {
         ...(post ? { onBlog: blog.postUrl(post) } : {}),
       };
     }
-    if (t.kind === "task") return { ...base, done: t.done, doneAt: t.doneAt, canUndo: true };
+    if (t.kind === "task" || t.kind === "check") return { ...base, done: t.done, doneAt: t.doneAt, canUndo: true };
+    if (t.kind === "fbgroup" || t.kind === "fbperson") return null; // Facebook is gone; old weeks hide these
     if (t.kind === "contact") {
       const c = contactById.get(String(t.refId));
       base.firstName = c?.firstName || String(c?.name || "").trim().split(/\s+/)[0] || "";
@@ -318,24 +314,39 @@ async function view(doc, ctx) {
   };
 }
 
+/** Savings snapshots opened in the last two weeks: call within a day. Never fails the page. */
+async function snapshotsOpened(ctx) {
+  try {
+    const since = new Date(ctx.now - 14 * 86400000);
+    const docs = await SavingsSnapshot.find({ views: { $gt: 0 }, lastViewedAt: { $gte: since } })
+      .sort({ lastViewedAt: -1 })
+      .limit(30)
+      .select("code company email views lastViewedAt createdAt inputs")
+      .lean();
+    const { matchSnapshots } = require("../utils/hq/snapshots");
+    return matchSnapshots(docs, { facilities: ctx.facilities, contacts: ctx.contacts });
+  } catch {
+    return [];
+  }
+}
+
 exports.getWeek = async (req, res, next) => {
   try {
     const ctx = await context(new Date());
     const doc = await loadWeek(ctx);
-    // New Facebook groups and people to message, and follow-ups as they come due, join the week on their own.
-    // So do calls and emails up to each list's target: a list never sits empty while there's someone to reach.
-    if (fill(doc, ctx, "facebook") + fill(doc, ctx, "followups") + fill(doc, ctx, "people")) await doc.save();
-    // Government contract deadlines (questions and responses due soon), worked out fresh each time.
+    // Follow-ups as they come due join the week on their own, and so do calls and emails up to
+    // each list's target (a list never sits empty while there's someone to reach) and the weekly checks.
+    if (fill(doc, ctx, "followups") + fill(doc, ctx, "people") + fill(doc, ctx, "check")) await doc.save();
     const zone = require("../utils/hq/weeks").zone();
-    const [gov, success, payments, referrals] = await Promise.all([
-      require("./hqGovController").deadlines(ctx.now, zone),
+    const [snapshots, success, payments, referrals] = await Promise.all([
+      snapshotsOpened(ctx),
       require("./hqSuccessController").todos(ctx.now, zone),
       require("./hqMoneyController").todos(ctx.now),
       referralTodos(ctx),
     ]);
     const companies = require("../utils/hq/companies").companyTodos(ctx.facilities, { now: ctx.now, weekEnd: new Date(ctx.week.end) });
     const groups = ctx.groupList || [];
-    res.json({ ...(await view(doc, ctx)), gov, success, payments, referrals, companies, groups });
+    res.json({ ...(await view(doc, ctx)), snapshots, success, payments, referrals, companies, groups });
   } catch (err) {
     next(err);
   }
@@ -424,7 +435,7 @@ async function undoLeft(t) {
 
 async function setDone(t, done, req) {
   const now = new Date();
-  if (t.kind === "task") {
+  if (t.kind === "task" || t.kind === "check") {
     t.done = done;
     t.doneAt = done ? now : null;
     return null;
@@ -445,21 +456,6 @@ async function setDone(t, done, req) {
       t.prevStatus = "";
     }
     t.doneAt = done ? now : null;
-    return null;
-  }
-  if (t.kind === "fbgroup" || t.kind === "fbperson") {
-    const fbc = require("./hqFacebookController");
-    if (done && !t.activityId) {
-      const r = await fbc.logAction(t.kind === "fbgroup" ? "group" : "person", t.refId, t.action, { req, notes: req.body?.notes, playId: t.playId || null });
-      if (r.error) return r.error;
-      t.activityId = r.activity._id;
-      t.doneAt = new Date();
-    } else if (!done) {
-      if (!t.activityId) return "This was logged on the Facebook page. Undo it there.";
-      await fbc.undoAction(t.activityId);
-      t.activityId = null;
-      t.doneAt = null;
-    }
     return null;
   }
   const play = t.playId ? await HqPlaybookPlay.findById(t.playId).select("channel").lean() : null;
@@ -521,13 +517,13 @@ exports.check = async (req, res, next) => {
     if (!t) {
       // Something from "more": add it to the list, then tick it.
       const { playId, kind, refId, action } = req.body || {};
-      if (!isId(playId) || !isId(refId) || !["facility", "contact", "content", "fbgroup"].includes(kind)) return fail(res, 404, "Not on this week's list");
+      if (!isId(playId) || !isId(refId) || !["facility", "contact", "content"].includes(kind)) return fail(res, 404, "Not on this week's list");
       const p = ctx.plays.find((x) => String(x._id) === String(playId));
       if (!p) return fail(res, 400, "That play isn't running");
       const have = doc.items.filter((x) => String(x.playId) === String(playId));
       const found = plan.moreFor(p, { ...ctx, weekEnd: ctx.week.end, have, removed: new Set(), taken: new Set() }, 10000).find((m) => m.refId === String(refId) && m.kind === kind && (!action || m.action === action));
       if (!found) return fail(res, 400, "That one can't be added any more");
-      doc.items.push({ ...found, playId: p._id, day: kind === "content" || kind === "fbgroup" ? null : ctx.now ? Math.min(6, Math.floor((ctx.now - ctx.week.start) / 86400000)) : null, added: true });
+      doc.items.push({ ...found, playId: p._id, day: kind === "content" ? null : ctx.now ? Math.min(6, Math.floor((ctx.now - ctx.week.start) / 86400000)) : null, added: true });
       doc.removed = (doc.removed || []).filter((r) => r !== String(refId));
       t = doc.items[doc.items.length - 1];
     }
@@ -574,13 +570,6 @@ exports.removeItem = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-};
-
-/** Top this week's list up (used after adding Facebook groups or people). */
-module.exports.topUp = async () => {
-  const ctx = await context(new Date());
-  const doc = await loadWeek(ctx);
-  if (fill(doc, ctx, "facebook") + fill(doc, ctx, "followups")) await doc.save();
 };
 
 /**

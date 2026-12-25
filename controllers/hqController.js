@@ -26,7 +26,6 @@ const { domainOf } = require("../utils/hq/domain");
 const importCsv = require("../utils/hq/importCsv");
 const klaviyo = require("../utils/hq/klaviyo");
 const google = require("../utils/hq/google");
-const youtube = require("../utils/hq/youtube");
 const contentful = require("../utils/hq/contentful");
 
 const HOUR = 60 * 60 * 1000;
@@ -119,7 +118,6 @@ const CONNECTIONS = () => [
   { key: "ga4", name: "Google Analytics", configured: google.gaConfigured(), env: ["GOOGLE_SERVICE_ACCOUNT_JSON", "GA4_PROPERTY_ID"], what: "Website visitors, top pages, sources, sign-ups" },
   { key: "gsc", name: "Search Console", configured: google.gscConfigured(), env: ["GOOGLE_SERVICE_ACCOUNT_JSON", "GSC_SITE_URL"], what: "Google searches that found us, clicks, positions" },
   { key: "sheets", name: "Google Sheets", configured: google.sheetsConfigured(), env: ["GOOGLE_SERVICE_ACCOUNT_JSON"], what: "Bring in new rows from your CRM sheet (set up above)" },
-  { key: "youtube", name: "YouTube", configured: youtube.isConfigured(), env: ["YOUTUBE_API_KEY", "YOUTUBE_CHANNEL_ID"], what: "Subscribers, views per video" },
   { key: "contentful", name: "Contentful", configured: contentful.isConfigured(), env: ["CONTENTFUL_SPACE_ID", "CONTENTFUL_DELIVERY_TOKEN", "CONTENTFUL_ENVIRONMENT"], what: "Blog posts" },
   { key: "linkedin", name: "LinkedIn", configured: true, env: [], what: "Upload your LinkedIn analytics export (no API for personal posts)" },
 ];
@@ -131,7 +129,7 @@ exports.getConnections = async (req, res, next) => {
     const linkedinPosts = await HqLinkedinPost.countDocuments();
     res.json({
       connections: CONNECTIONS().map((c) => {
-        const sync = s.get(c.key) || s.get({ ga4: "web", gsc: "search", youtube: "video", contentful: "blog" }[c.key]);
+        const sync = s.get(c.key) || s.get({ ga4: "web", gsc: "search", contentful: "blog" }[c.key]);
         return {
           ...c,
           lastOkAt: sync?.lastOkAt || null,
@@ -187,7 +185,8 @@ exports.getOverview = async (req, res, next) => {
 // ── Plays ──────────────────────────────────────────────────────────────────
 async function computePlays(now, workspaces) {
   // Required here: these controllers require this one's helpers indirectly.
-  const { loadItems } = require("./hqContentPlanController");
+  const HqContentItem = require("../models/hqContentItemModel");
+  const loadItems = () => HqContentItem.find({}).sort({ dueDate: 1, createdAt: -1 }).lean();
   const { scoreboard, ensureSeeded } = require("./hqPlaybookController");
   const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
   await ensureSeeded();
@@ -830,32 +829,6 @@ exports.tagWorkspace = async (req, res, next) => {
 };
 
 // ── Content & marketing numbers ────────────────────────────────────────────
-exports.getContent = async (req, res, next) => {
-  try {
-    const refresh = req.query.refresh === "1";
-    const [blog, video, linkedin] = await Promise.all([
-      contentful.isConfigured() ? cached("blog", HOUR, refresh, () => contentful.listPosts()) : { data: null, error: "not_configured" },
-      youtube.isConfigured() ? cached("video", HOUR, refresh, () => youtube.channelSummary()) : { data: null, error: "not_configured" },
-      HqLinkedinPost.find({}).sort({ postedAt: -1 }).limit(100).lean(),
-    ]);
-    // Blog page views from GA4, if connected (path /blog/<slug>).
-    let blogViews = {};
-    if (google.gaConfigured() && blog.data?.length) {
-      const web = await cached("web", HOUR, false, () => google.webSummary());
-      for (const p of web.data?.pages || []) {
-        const m = String(p.pagePath).match(/^\/blog\/([^/?#]+)/);
-        if (m) blogViews[m[1]] = (blogViews[m[1]] || 0) + p.screenPageViews;
-      }
-    }
-    res.json({
-      blog: { ...blog, data: blog.data ? blog.data.map((p) => ({ ...p, views28: blogViews[p.slug] ?? null })) : null },
-      video,
-      linkedin: { posts: linkedin },
-    });
-  } catch (err) {
-    next(err);
-  }
-};
 
 exports.getWeb = async (req, res, next) => {
   try {

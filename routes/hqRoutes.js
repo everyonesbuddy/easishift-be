@@ -13,15 +13,10 @@ const hqAuthController = require("../controllers/hqAuthController");
 const team = require("../controllers/hqTeamController");
 const sheets = require("../controllers/hqSheetsController");
 const playbook = require("../controllers/hqPlaybookController");
-const contentPlan = require("../controllers/hqContentPlanController");
 const funnel = require("../controllers/hqFunnelController");
-const email = require("../controllers/hqEmailController");
 const week = require("../controllers/hqWeekController");
-const facebook = require("../controllers/hqFacebookController");
-const govContracts = require("../controllers/hqGovController");
 const success = require("../controllers/hqSuccessController");
 const moneyPage = require("../controllers/hqMoneyController");
-const partners = require("../controllers/hqPartnersController");
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 
@@ -95,34 +90,6 @@ router.post("/success", success.add);
 router.patch("/success/:id", success.update);
 router.post("/success/:id/log", success.log);
 router.delete("/success/:id/log/:entryId", success.removeLog);
-router.get("/partners", partners.list);
-router.post("/partners", partners.create);
-router.patch("/partners/:id", partners.update);
-router.delete("/partners/:id", partners.remove);
-router.post("/partners/:id/log", partners.log);
-router.delete("/partners/:id/log/:entryId", partners.removeLog);
-router.post("/partners/:id/fees", partners.fee);
-router.get("/gov", govContracts.list);
-router.post("/gov", govContracts.create);
-router.post("/gov/refresh", govContracts.refresh);
-router.post("/gov/portals", govContracts.createPortal);
-router.post("/gov/portals/starters", govContracts.addStarterPortals);
-router.patch("/gov/portals/:id", govContracts.updatePortal);
-router.delete("/gov/portals/:id", govContracts.removePortal);
-router.post("/gov/portals/:id/checked", govContracts.checkedPortal);
-router.patch("/gov/:id", govContracts.update);
-router.delete("/gov/:id", govContracts.remove);
-router.get("/facebook", facebook.getAll);
-router.post("/facebook/groups", facebook.createGroup);
-router.patch("/facebook/groups/:id", facebook.updateGroup);
-router.delete("/facebook/groups/:id", facebook.deleteGroup);
-router.get("/facebook/groups/:id/history", facebook.groupHistory);
-router.post("/facebook/groups/:id/log", facebook.logGroup);
-router.post("/facebook/people", facebook.createPerson);
-router.patch("/facebook/people/:id", facebook.updatePerson);
-router.delete("/facebook/people/:id", facebook.deletePerson);
-router.post("/facebook/people/:id/log", facebook.logPerson);
-router.delete("/facebook/activity/:activityId", facebook.undo);
 
 router.get("/customers/texting", require("../controllers/hqCustomerTestController").texting);
 router.get("/customers/lookup", require("../controllers/hqCustomerTestController").lookup);
@@ -137,10 +104,6 @@ router.post("/money/expenses", moneyPage.createExpense);
 router.patch("/money/expenses/:id", moneyPage.updateExpense);
 router.delete("/money/expenses/:id", moneyPage.deleteExpense);
 
-router.get("/content-plan", contentPlan.listItems);
-router.post("/content-plan", contentPlan.createItem);
-router.patch("/content-plan/:id", contentPlan.updateItem);
-router.delete("/content-plan/:id", contentPlan.deleteItem);
 
 router.get("/funnel", funnel.getFunnel);
 
@@ -148,12 +111,7 @@ router.get("/signups", hq.getSignups);
 router.put("/signups/:tenantId/tag", hq.tagWorkspace);
 router.get("/team", team.list);
 router.get("/team/:tenantId", team.get);
-router.get("/content", hq.getContent);
 router.get("/web", hq.getWeb);
-router.get("/email", email.getEmail);
-router.post("/email/suppress", email.suppress);
-router.post("/email/unsuppress", email.unsuppress);
-router.post("/email/add-to-crm", email.addToCrm);
 router.post("/sync/klaviyo", hq.syncKlaviyo);
 
 module.exports = router;

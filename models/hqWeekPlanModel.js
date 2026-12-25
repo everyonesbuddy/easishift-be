@@ -6,7 +6,7 @@ const mongoose = require("mongoose");
  */
 const todoSchema = new mongoose.Schema({
   playId: { type: mongoose.Schema.Types.ObjectId, ref: "HqPlaybookPlay", default: null },
-  kind: { type: String, enum: ["facility", "contact", "content", "task", "fbgroup", "fbperson"], required: true },
+  kind: { type: String, enum: ["facility", "contact", "content", "task", "check", "fbgroup", "fbperson"] /* fb*: old weeks only */, required: true },
   stage: { type: String, default: "" }, // the calls list: front_desk, department_head or executive
   action: { type: String, default: "" }, // Facebook: the step (join, admin, offer, answer, message…)
   // Follow-ups: which email in the sequence, why it is on the list ("Email 2 · day 4", "Call back"), and a key so it is added once.
@@ -14,7 +14,7 @@ const todoSchema = new mongoose.Schema({
   reason: { type: String, default: "" },
   fkey: { type: String, default: "" },
   url: { type: String, default: "" },
-  refId: { type: mongoose.Schema.Types.ObjectId, default: null }, // the facility, person, content piece or Facebook group / person
+  refId: { type: mongoose.Schema.Types.ObjectId, default: null }, // the facility, person or content piece (a weekly check: its play)
   facilityId: { type: mongoose.Schema.Types.ObjectId, ref: "HqFacility", default: null },
   title: { type: String, default: "" },
   detail: { type: String, default: "" },

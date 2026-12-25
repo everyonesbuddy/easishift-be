@@ -9,8 +9,6 @@ const HqActivity = require("../models/hqActivityModel");
 const HqContentItem = require("../models/hqContentItemModel");
 const HqFacility = require("../models/hqFacilityModel");
 const HqContact = require("../models/hqContactModel");
-const HqFbGroup = require("../models/hqFbGroupModel");
-const HqFbPerson = require("../models/hqFbPersonModel");
 const Tenant = require("../models/tenantModel");
 const plan = require("../utils/hq/weekPlan");
 const history = require("../utils/hq/history");
@@ -27,7 +25,7 @@ exports.getHistory = async (req, res, next) => {
     const r = history.rangeFor(String(req.query.range || "last_week"), { from: req.query.from, to: req.query.to });
     const inRange = { $gte: r.start, $lt: r.end };
     const [plays, acts, content, signups] = await Promise.all([
-      HqPlaybookPlay.find({}).sort({ order: 1, createdAt: 1 }).lean(),
+      HqPlaybookPlay.find({}).sort({ order: 1, createdAt: 1 }).lean(), // archived ones too: history is history
       HqActivity.find({ at: inRange }).select("playId facilityId contactId fbGroupId fbPersonId fbAction kind outcome notes at count step").sort({ at: -1 }).lean(),
       HqContentItem.find({ status: "published", publishedAt: inRange }).select("title playId publishedAt url channel").lean(),
       realOnly({ createdAt: inRange }).then((q) => Tenant.countDocuments(q)),
@@ -36,22 +34,18 @@ exports.getHistory = async (req, res, next) => {
 
     // Names for the log.
     const ids = (k) => [...new Set(acts.map((a) => a[k]).filter(Boolean).map(String))];
-    const [facs, cons, groups, people] = await Promise.all([
+    const [facs, cons] = await Promise.all([
       HqFacility.find({ _id: { $in: ids("facilityId") } }).select("name city state").lean(),
       HqContact.find({ _id: { $in: ids("contactId") } }).select("name title").lean(),
-      HqFbGroup.find({ _id: { $in: ids("fbGroupId") } }).select("name").lean(),
-      HqFbPerson.find({ _id: { $in: ids("fbPersonId") } }).select("name").lean(),
     ]);
     const byId = (list) => new Map(list.map((x) => [String(x._id), x]));
-    const [F, C, G, P] = [byId(facs), byId(cons), byId(groups), byId(people)];
+    const [F, C] = [byId(facs), byId(cons)];
     const who = (a) => {
       const c = a.contactId && C.get(String(a.contactId));
       const f = a.facilityId && F.get(String(a.facilityId));
-      const g = a.fbGroupId && G.get(String(a.fbGroupId));
-      const p = a.fbPersonId && P.get(String(a.fbPersonId));
       const person = c ? [c.name, c.title].filter(Boolean).join(", ") : "";
       const place = f ? `${f.name}${f.city ? ` (${f.city}${f.state ? `, ${f.state}` : ""})` : ""}` : "";
-      return [person, place, g?.name, p?.name].filter(Boolean).join(" · ") || (a.count > 1 ? `${a.count} at once (a batch)` : "");
+      return [person, place].filter(Boolean).join(" · ") || (a.count > 1 ? `${a.count} at once (a batch)` : "");
     };
     const entry = (a) => ({
       at: a.at,

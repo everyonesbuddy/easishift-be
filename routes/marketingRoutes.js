@@ -2,16 +2,14 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
 
-const {
-  sendTurnoverRoiEmailSummary,
-  sendCostLeakEmailSummary,
-  sendCallOutCostEmailSummary,
-  sendOvertimeCostEmailSummary,
-  sendPayrollAccuracyEmailSummary,
-} = require("../controllers/marketingController");
-const { captureCalculatorLead, captureLead, isEmail } = require("../utils/hq/leads");
+const { createSavingsSnapshot, getSavingsSnapshot } = require("../controllers/marketingController");
+const { captureLead, isEmail } = require("../utils/hq/leads");
 
-// Public, so limited per visitor (each one sends an email).
+// Opening a shared snapshot link: read-only, so a looser limit.
+const openLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 300, standardHeaders: "draft-7", legacyHeaders: false });
+router.get("/savings/:code", openLimiter, getSavingsSnapshot);
+
+// Public, so limited per visitor (each one can send an email).
 const limiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 20,
@@ -21,27 +19,12 @@ const limiter = rateLimit({
 });
 router.use(limiter);
 
-// Public endpoint for marketing calculator email capture + summary delivery.
-// Each also records the lead (HQ + Klaviyo).
-router.post("/turnover-roi/email-summary", captureCalculatorLead("turnover-roi"), sendTurnoverRoiEmailSummary);
-router.post("/cost-leak/email-summary", captureCalculatorLead("cost-leak"), sendCostLeakEmailSummary);
-router.post("/call-out-cost/email-summary", captureCalculatorLead("call-out-cost"), sendCallOutCostEmailSummary);
-router.post("/overtime-cost/email-summary", captureCalculatorLead("overtime-cost"), sendOvertimeCostEmailSummary);
-router.post(
-  "/payroll-accuracy/email-summary",
-  captureCalculatorLead("payroll-accuracy"),
-  sendPayrollAccuracyEmailSummary,
-);
-// Legacy path kept so existing calculator builds keep working.
-router.post(
-  "/time-clock-accuracy/email-summary",
-  captureCalculatorLead("payroll-accuracy"),
-  sendPayrollAccuracyEmailSummary,
-);
+// The savings calculator: saves the snapshot for a shareable link, and with
+// an email also records the lead (HQ + Klaviyo) and emails the snapshot.
+router.post("/savings", createSavingsSnapshot);
 
 /**
- * Email capture without a summary email (the newer calculators, the blog,
- * newsletter sign-up). { email, source, company?, summary?, newsletter?, utm?, website? }
+ * Email capture on its own (the blog, newsletter sign-up). { email, source, company?, summary?, newsletter?, utm?, website? }
  */
 router.post("/lead", async (req, res, next) => {
   try {

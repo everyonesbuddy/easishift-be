@@ -1,5 +1,5 @@
 /**
- * Calculator / website leads: saved in HQ and sent to Klaviyo (profile +
+ * Savings calculator / website leads: saved in HQ and sent to Klaviyo (profile +
  * "Used Calculator" event; newsletter list only if they ticked the box).
  * Replaces the old beehiiv pop-up.
  */
@@ -7,7 +7,7 @@ const HqLead = require("../../models/hqLeadModel");
 const klaviyo = require("./klaviyo");
 
 const SOURCES = [
-  "call-out-cost", "overtime-cost", "payroll-accuracy", "time-clock-accuracy", "turnover-roi", "cost-leak",
+  "savings", "call-out-cost", "overtime-cost", "payroll-accuracy", "time-clock-accuracy", "turnover-roi", "cost-leak",
   "hours-per-resident-day", "schedule-coverage", "newsletter", "blog",
 ];
 const isEmail = (v) => typeof v === "string" && v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -42,21 +42,4 @@ async function captureLead({ email, source, company, summary, newsletter, utm })
   return lead;
 }
 
-/**
- * Express middleware for the existing calculator email routes: records the
- * lead, then lets the route send the summary email as before.
- */
-const captureCalculatorLead = (source) => (req, res, next) => {
-  const b = req.body || {};
-  captureLead({
-    email: b.recipientEmail,
-    source,
-    company: b.inputs?.companyName,
-    summary: b.summary,
-    newsletter: b.newsletter,
-    utm: b.utm,
-  }).catch((err) => console.error("HQ lead capture failed:", err?.message));
-  next();
-};
-
-module.exports = { captureLead, captureCalculatorLead, SOURCES, isEmail };
+module.exports = { captureLead, SOURCES, isEmail };

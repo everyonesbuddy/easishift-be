@@ -50,6 +50,7 @@ function pageName(url = "") {
 }
 
 const CALC_NAMES = {
+  savings: "savings snapshot",
   "call-out-cost": "call-out cost",
   "overtime-cost": "overtime cost",
   "payroll-accuracy": "payroll accuracy",

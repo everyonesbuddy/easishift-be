@@ -5,7 +5,7 @@
  * Pure: the controller loads the data and stores the list for the week.
  */
 const DAY = 24 * 60 * 60 * 1000;
-const fbRules = require("./facebook");
+const { checkTitle } = require("./playbookFocus");
 
 // What a play's touches are, by channel.
 const TOUCH = { calls: "call", email: "email", linkedin: "linkedin" };
@@ -24,11 +24,17 @@ const STATUS_ORDER = ["ready", "scheduled", "drafting", "idea"];
 /** How many to-dos a play gets this week (a play every few weeks gets 1 when it's due). */
 const weeklyCount = (p) => (p.weeklyTarget >= 1 ? Math.ceil(p.weeklyTarget) : p.weeklyTarget > 0 ? 1 : 0);
 
-/** Does a play get a specific list? Calls, cold emails and LinkedIn touches, and content. */
+/**
+ * Does a play get a specific list? Calls, emails and LinkedIn touches get
+ * people; content gets pieces; a weekly check (a LinkedIn post, a look at
+ * Google Ads) gets one to-do to tick.
+ */
 function listKind(p) {
-  if (!p.active || !p.weeklyTarget) return null;
+  if (!p.active || p.archived) return null;
+  // The snapshot email has no weekly target, but owes its follow-ups.
+  if (!p.weeklyTarget) return p.followUps?.length && TOUCH[p.channel] ? "people" : null;
   if (p.countsFrom === "content") return "content";
-  if (p.countsFrom === "activities" && p.channel === "facebook") return "facebook";
+  if (p.countsFrom === "none") return "check";
   if (p.countsFrom === "activities" && TOUCH[p.channel]) return "people";
   return null;
 }
@@ -261,14 +267,17 @@ const contentTodo = (i) => ({ kind: "content", refId: String(i._id), title: i.ti
  * The to-dos to add for one play so its list reaches the weekly target.
  * `have` = to-dos already on this week's list for the play (refills only add).
  */
-function todosFor(play, { items = [], facilities = [], contacts = [], groups = [], people = [], posts = [], acts = [], plays = [], lastTouch, now = new Date(), weekStart = null, weekEnd = null, have = [], removed = new Set(), taken = new Set() }) {
+function todosFor(play, { items = [], facilities = [], contacts = [], posts = [], acts = [], plays = [], lastTouch, now = new Date(), weekStart = null, weekEnd = null, have = [], removed = new Set(), taken = new Set() }) {
   const kind = listKind(play);
   if (!kind) return [];
   const n = weeklyCount(play);
   const onList = new Set(have.map((t) => String(t.refId)));
   const skip = new Set([...onList, ...removed, ...taken]);
 
-  if (kind === "facebook") return facebookTodos(play, { groups, people, now, have, removed, cap: n });
+  if (kind === "check") {
+    if (have.length) return [];
+    return [{ kind: "check", refId: String(play._id), title: checkTitle(play, weekStart || now), detail: play.when || "", day: play.channel === "search" ? 4 : 1 }];
+  }
 
   if (kind === "content") {
     const mine = items.filter((i) => String(i.playId) === String(play._id));
@@ -293,29 +302,6 @@ function todosFor(play, { items = [], facilities = [], contacts = [], groups = [
   return peopleFor(play, { facilities, contacts, lastTouch, now, weekEnd, skip, acts, plays })
     .slice(0, left)
     .map((t, i) => ({ ...t, day: dayFor(have.length + i, n) }));
-}
-
-/**
- * Facebook groups: each group's next step (join, admin, offer, then
- * answers) up to the target, plus everyone waiting on a message, which
- * isn't capped. A group can get its next step the same week once the
- * first is done (keyed by group and step).
- */
-function facebookTodos(play, { groups = [], people = [], now = new Date(), have = [], removed = new Set(), cap = 0 }) {
-  const onList = new Set(have.map((t) => `${t.refId}:${t.action}`));
-  const open = (t) => !onList.has(`${t.refId}:${t.action}`) && !removed.has(String(t.refId));
-  const byId = new Map(groups.map((x) => [String(x._id), x]));
-  const pById = new Map(people.map((x) => [String(x._id), x]));
-  // A to-do is still open while its step is still the group's or person's next step; until then it doesn't get another.
-  const stillNext = (t) => {
-    const step = t.kind === "fbgroup" ? (byId.get(String(t.refId)) ? fbRules.nextGroupStep(byId.get(String(t.refId)), now) : null) : pById.get(String(t.refId)) ? fbRules.nextPersonStep(pById.get(String(t.refId)), now) : null;
-    return step?.action === t.action;
-  };
-  const pending = new Set(have.filter(stillNext).map((t) => String(t.refId)));
-  const groupSlots = cap - have.filter((t) => t.kind === "fbgroup").length;
-  const g = fbRules.groupTodos(groups, { n: 1000, now }).filter((t) => open(t) && !pending.has(t.refId)).slice(0, Math.max(0, groupSlots));
-  const p = fbRules.personTodos(people, byId, { now }).filter((t) => open(t) && !pending.has(t.refId));
-  return [...g, ...p].map((t) => ({ ...t, day: null }));
 }
 
 // ── Follow-ups: what happened on a call or email decides what comes next ──
@@ -370,7 +356,9 @@ function stoppedIds(acts, now = new Date()) {
 function followUpTodos(play, { acts = [], facilities = [], contacts = [], plays = [], now = new Date(), weekStart, weekEnd, have = [] }) {
   const touch = TOUCH[play.channel];
   if (!touch || touch === "linkedin") return [];
-  if (play.seedKey === "email-recaps") return recapTodos(play, { acts, facilities, contacts, plays, now, weekStart, weekEnd, have });
+  // The snapshot email: one after each conversation, then its follow-ups (day 3, 7, 14).
+  const recaps = play.seedKey === "email-recaps" ? recapTodos(play, { acts, facilities, contacts, plays, now, weekStart, weekEnd, have }) : [];
+  if (play.seedKey === "email-recaps" && !(play.followUps || []).length) return recaps;
   const forSchedulers = (play.audience || []).includes("scheduler");
   const fById = new Map(facilities.map((f) => [String(f._id), f]));
   const cById = new Map(contacts.map((c) => [String(c._id), c]));
@@ -425,7 +413,7 @@ function followUpTodos(play, { acts = [], facilities = [], contacts = [], plays 
     const day = due < start ? 0 : Math.min(6, Math.floor((due - start) / DAY));
     out.push({ ...row, day, step, fkey, reason: last.notes && touch === "call" ? `${reason}: ${String(last.notes).slice(0, 80)}` : reason });
   }
-  return out.sort((a, b) => a.day - b.day);
+  return [...recaps, ...out].sort((a, b) => a.day - b.day);
 }
 
 /**
@@ -474,12 +462,9 @@ function moreFor(play, ctx, limit = 8) {
   if (!kind) return [];
   const skip = new Set([...(ctx.have || []).map((t) => String(t.refId)), ...(ctx.removed || []), ...(ctx.taken || [])]);
   if (kind === "content") return queueFor(play, ctx.items || []).filter((i) => !skip.has(String(i._id))).slice(0, limit).map(contentTodo);
-  if (kind === "facebook") {
-    const keys = new Set((ctx.have || []).map((t) => `${t.refId}:${t.action}`));
-    return fbRules.groupTodos(ctx.groups || [], { n: 1000, now: ctx.now }).filter((t) => !keys.has(`${t.refId}:${t.action}`) && !(ctx.removed || new Set()).has(t.refId)).slice(0, limit);
-  }
+  if (kind === "check" || !play.weeklyTarget) return [];
   if (play.startNew === false) return [];
   return peopleFor(play, { ...ctx, skip }).slice(0, limit);
 }
 
-module.exports = { groupSizes, groupFit, recapTodos, championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, facebookTodos, whyShort, contentDay, TOUCH };
+module.exports = { groupSizes, groupFit, recapTodos, championBuildings, OUTCOMES, STOP, stoppedIds, followUpTodos, facilityTodo, contactTodo, listKind, weeklyCount, dayFor, peopleFor, queueFor, todosFor, moreFor, whyShort, contentDay, TOUCH };

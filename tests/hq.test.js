@@ -329,72 +329,12 @@ test("weeks: Monday buckets in the team's time zone", () => {
   assert.deepEqual(counts, { "2026-10-19": 1, "2026-10-26": 1 });
 });
 
-test("content numbers are matched by link", () => {
-  const { metricsFor, youtubeId } = require("../controllers/hqContentPlanController");
-  assert.equal(youtubeId("https://youtu.be/abcdefghijk"), "abcdefghijk");
-  assert.equal(youtubeId("https://www.youtube.com/watch?v=abcdefghijk&t=3"), "abcdefghijk");
-  const sources = {
-    videos: [{ id: "abcdefghijk", views: 120, likes: 4, comments: 1 }],
-    pages: [{ pagePath: "/blog/hprd", screenPageViews: 40 }],
-    linkedin: [{ url: "https://www.linkedin.com/feed/update/urn:li:activity:1/", impressions: 900, reactions: 20, comments: 3, reposts: 1 }],
-  };
-  assert.equal(metricsFor({ url: "https://youtu.be/abcdefghijk" }, sources).views, 120);
-  assert.equal(metricsFor({ url: "https://wisershifts.com/blog/hprd" }, sources).views, 40);
-  assert.equal(metricsFor({ url: "https://www.linkedin.com/feed/update/urn:li:activity:1?utm=x" }, sources).engagement, 24);
-  assert.equal(metricsFor({ url: "" }, sources), null);
-});
-
 test("signup source label: UTM, then referrer, then what they told us", () => {
   const { sourceLabel } = require("../controllers/hqFunnelController");
   assert.equal(sourceLabel({ signupSource: { utm_source: "LinkedIn" } }), "linkedin");
   assert.equal(sourceLabel({ signupSource: { referrer: "https://www.google.com/" } }), "google.com");
   assert.equal(sourceLabel({ heardAbout: "colleague" }), "a colleague");
   assert.equal(sourceLabel({}), "unknown");
-});
-
-test("starting playbook: every content idea points at a real play", () => {
-  const { PLAYS, CONTENT } = require("../utils/hq/playbookSeed");
-  const keys = new Set(PLAYS.map((p) => p.seedKey));
-  assert.equal(keys.size, PLAYS.length);
-  for (const c of CONTENT) assert.ok(keys.has(c[5]), c[0]);
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  for (const p of PLAYS) assert.equal(new HqPlaybookPlay(p).validateSync(), undefined, p.seedKey);
-});
-
-test("playbook v2: written playbook, 15 LinkedIn posts with their text, and valid content items", () => {
-  const { META_V2, CONTENT_V2, PLAYS } = require("../utils/hq/playbookSeed");
-  const HqContentItem = require("../models/hqContentItemModel");
-  assert.equal(META_V2.buyers.length, 3);
-  const posts = CONTENT_V2.filter((c) => c.seedKey.startsWith("li-plan-"));
-  assert.equal(posts.length, 15);
-  assert.match(posts[0].notes, /^When: Week 1 · Tuesday 11:30 AM ET/);
-  assert.match(posts[0].notes, /I didn't know I was on/);
-  assert.ok(!posts[0].notes.includes("*"), "markdown stripped");
-  const keys = new Set(PLAYS.map((p) => p.seedKey));
-  for (const c of CONTENT_V2) {
-    assert.ok(keys.has(c.play), c.seedKey);
-    const { play, ...item } = c;
-    assert.equal(new HqContentItem(item).validateSync(), undefined, c.seedKey);
-  }
-});
-
-test("playbook v4: a message for each buyer, and no Labor Math newsletter", () => {
-  const seed = require("../utils/hq/playbookSeed");
-  for (const b of seed.META_V2.buyers) {
-    const m = seed.MESSAGING[b.key];
-    for (const f of ["promise", "pains", "proof", "angles", "cta", "avoid"]) assert.ok(m?.[f], `${b.key}.${f}`);
-  }
-  assert.notEqual(seed.MESSAGING.scheduler.promise, seed.MESSAGING.director.promise);
-  const all = JSON.stringify([seed.PLAYS, seed.META, seed.CONTENT, seed.V4, seed.MESSAGING]);
-  assert.ok(!/Labor Math/.test(all), "no Labor Math left in what we seed");
-  const nl = seed.PLAYS.find((p) => p.seedKey === "newsletter");
-  assert.equal(nl.weeklyTarget, 1);
-  assert.deepEqual(nl.audience, ["scheduler", "director", "operator"]);
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  assert.equal(new HqPlaybookPlay(nl).validateSync(), undefined);
-  // Version 4 only replaces text nobody edited.
-  assert.equal(seed.PRE_V4.newsletterTitle, "\"The Labor Math\" newsletter");
-  assert.ok(seed.META.week.find((w) => w.day === "Tuesday").b.includes("Klaviyo"));
 });
 
 test("to-do reasons say what they clicked, what they replied, which calculator they used", () => {
@@ -483,114 +423,6 @@ test("LinkedIn page export: title row above the headers, posts read with their n
   assert.equal(rows[0].impressions, 9);
   assert.equal(rows[0].reactions, 1);
   assert.match(rows[0].url, /activity:7520484666647379969/);
-});
-
-test("playbook v6: LinkedIn is content only (no connection play, no connections or messages in the plan)", async () => {
-  const unV10 = stubV10();
-  const seed = require("../utils/hq/playbookSeed");
-  assert.ok(!seed.PLAYS.some((p) => p.seedKey === "linkedin-connect"));
-  const fresh = JSON.stringify([seed.PLAYS, seed.META, seed.META_V2, seed.V4, seed.MESSAGING]);
-  assert.ok(!/connection request|LinkedIn connection|LinkedIn posts and messages|connections and messages/i.test(fresh.replace(/no connection requests/gi, "")), "nothing seeds LinkedIn outreach");
-
-  // Updating an existing playbook at version 5.
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const HqActivity = require("../models/hqActivityModel");
-  const HqContentItem = require("../models/hqContentItemModel");
-  const V6 = seed.V6_LINKEDIN;
-  const meta = {
-    connect: "The channels feed each other. Calls collect leaders' names for email and LinkedIn. Emails, posts and videos send people to the calculators.",
-    tierRules: [{ tier: "Tier 1 (Close First)", plays: "Everything: front-desk call, leadership email the same week, LinkedIn connection with the DON or administrator, Monday email turned on at setup." }],
-    week: [{ day: "Thursday", a: "15 front-desk calls", b: V6.oldThursday }],
-    buyers: [{ key: "director", how: "Cold email from your own inbox, the follow-up call, LinkedIn posts and messages, the leaders' Klaviyo email." }],
-    channels: [{ key: "linkedin", name: "LinkedIn", why: V6.oldWhy }, { key: "calls", name: "Calls", why: "keep" }],
-  };
-  const saved = {};
-  const orig = { syncFind: HqSync.findOne, syncUpd: HqSync.updateOne, playFind: HqPlaybookPlay.findOne, playDel: HqPlaybookPlay.deleteOne, playUpd: HqPlaybookPlay.updateOne, actUpd: HqActivity.updateMany, itemUpd: HqContentItem.updateMany };
-  const lean = (v) => ({ lean: async () => v, select: () => ({ lean: async () => v }) });
-  HqSync.findOne = (q) => lean(q.key === "playbook-seed" ? { data: { version: 5 } } : { data: meta });
-  HqSync.updateOne = async (q, u) => {
-    if (q.key === "playbook") Object.assign(saved, u.$set);
-    if (u.$set?.["data.channels"]) meta.channels = u.$set["data.channels"]; // later versions read what earlier ones saved
-    if (u.$set?.["data.buyers"]) meta.buyers = u.$set["data.buyers"];
-    return {};
-  };
-  const deleted = [];
-  const unlinked = [];
-  let postsSteps = null;
-  HqPlaybookPlay.findOne = (q) => lean(q.seedKey === "linkedin-connect" ? { _id: "c1" } : q.seedKey === "linkedin-posts" ? { _id: "p1", steps: V6.oldPostSteps } : null);
-  HqPlaybookPlay.deleteOne = async (q) => deleted.push(q._id);
-  HqPlaybookPlay.updateOne = async (q, u) => { if (q._id === "p1") postsSteps = u.$set.steps; };
-  HqActivity.updateMany = async (q) => unlinked.push(["activity", q.playId]);
-  HqContentItem.updateMany = async (q) => unlinked.push(["content", q.playId]);
-  const origFOU = HqPlaybookPlay.findOneAndUpdate;
-  const origItemOne = HqContentItem.updateOne;
-  HqPlaybookPlay.findOneAndUpdate = async () => ({ _id: "fp1" }); // v7 runs too
-  HqContentItem.updateOne = async () => ({});
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    unV10();
-    Object.assign(HqSync, { findOne: orig.syncFind, updateOne: orig.syncUpd });
-    Object.assign(HqPlaybookPlay, { findOne: orig.playFind, deleteOne: orig.playDel, updateOne: orig.playUpd });
-    HqActivity.updateMany = orig.actUpd;
-    HqContentItem.updateMany = orig.itemUpd;
-    HqPlaybookPlay.findOneAndUpdate = origFOU;
-    HqContentItem.updateOne = origItemOne;
-  }
-  assert.deepEqual(deleted, ["c1"]);
-  assert.deepEqual(unlinked.sort(), [["activity", "c1"], ["content", "c1"]]);
-  assert.ok(postsSteps.some((s) => /no connection requests/.test(s)));
-  assert.equal(saved["data.connect"], "The channels feed each other. Calls collect leaders' names for email. Emails, posts and videos send people to the calculators.");
-  assert.ok(!saved["data.tierRules"][0].plays.includes("LinkedIn"));
-  assert.equal(saved["data.week"][0].b, V6.thursday);
-  // v6 drops "and messages"; v24 then rewrites the untouched text to reach leaders through their department heads.
-  assert.ok(!/messages/.test(saved["data.buyers"][0].how));
-  assert.equal(saved["data.buyers"][0].how, require("../utils/hq/playbookChampionsV24").BUYERS.director.how);
-  assert.equal(saved["data.channels"][0].why, V6.why);
-  assert.equal(saved["data.channels"][1].why, "keep");
-});
-
-test("playbook v7: a WiserShifts Facebook Page play next to the groups one", async () => {
-  const unV10 = stubV10();
-  const seed = require("../utils/hq/playbookSeed");
-  const def = seed.PLAYS.find((p) => p.seedKey === "facebook-page");
-  assert.ok(def && def.channel === "facebook" && def.countsFrom === "content" && def.weeklyTarget === 3);
-  assert.equal(seed.CONTENT_V2.filter((c) => c.play === "facebook-page").length, seed.FB_PAGE_IDEAS.length);
-
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const HqContentItem = require("../models/hqContentItemModel");
-  const channels = [{ key: "facebook", name: seed.FB_CHANNEL.oldName, why: seed.FB_CHANNEL.oldWhy }, { key: "youtube", name: "YouTube", why: "keep" }];
-  const saved = {};
-  const upserts = [];
-  const items = [];
-  const orig = { syncFind: HqSync.findOne, syncUpd: HqSync.updateOne, playFind: HqPlaybookPlay.findOne, playFOU: HqPlaybookPlay.findOneAndUpdate, itemUpd: HqContentItem.updateOne };
-  const lean = (v) => ({ lean: async () => v, select: () => ({ lean: async () => v }) });
-  HqSync.findOne = (q) => lean(q.key === "playbook-seed" ? { data: { version: 6 } } : { data: { channels } });
-  HqSync.updateOne = async (q, u) => { if (q.key === "playbook") Object.assign(saved, u.$set); return {}; };
-  HqPlaybookPlay.findOne = (q) => lean(q.seedKey === "facebook-groups" ? { _id: "g1", order: 9 } : null);
-  HqPlaybookPlay.findOneAndUpdate = async (q, u) => { upserts.push([q.seedKey, u.$setOnInsert]); return { _id: "fp1" }; };
-  const origPlayUpd = HqPlaybookPlay.updateOne;
-  HqPlaybookPlay.updateOne = async () => ({}); // v8 runs too
-  HqContentItem.updateOne = async (q, u) => { items.push(u.$setOnInsert); return {}; };
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    unV10();
-    Object.assign(HqSync, { findOne: orig.syncFind, updateOne: orig.syncUpd });
-    Object.assign(HqPlaybookPlay, { findOne: orig.playFind, findOneAndUpdate: orig.playFOU });
-    HqPlaybookPlay.updateOne = origPlayUpd;
-    HqContentItem.updateOne = orig.itemUpd;
-  }
-  assert.equal(upserts.length, 1);
-  assert.equal(upserts[0][0], "facebook-page");
-  assert.equal(upserts[0][1].order, 9.5);
-  assert.equal(items.length, seed.FB_PAGE_IDEAS.length);
-  assert.ok(items.every((i) => i.playId === "fp1" && i.channel === "facebook" && !("play" in i)));
-  assert.equal(saved["data.channels"][0].name, seed.FB_CHANNEL.name);
-  assert.equal(saved["data.channels"][0].why, seed.FB_CHANNEL.why);
-  assert.equal(saved["data.channels"][1].why, "keep");
 });
 
 test("week plan: calls go to specific facilities, best first, spread Monday to Friday", () => {
@@ -705,8 +537,6 @@ test("week checklist: ticking a call logs it with the play, unticking removes it
   stub(HqFacility, "updateOne", async (f, u) => facilityUpdates.push(u));
   stub(HqContact, "find", () => q([]));
   stub(HqActivity, "aggregate", async () => []);
-  stub(require("../models/hqFbGroupModel"), "find", () => q([]));
-  stub(require("../models/hqFbPersonModel"), "find", () => q([]));
   stub(HqActivity, "find", (f) => q(f._id ? activities.filter((a) => f._id.$in.map(String).includes(String(a._id))) : activities.filter((a) => String(a.playId) === String(playId))));
   stub(HqActivity, "create", async (a) => { const x = { ...a, _id: new mongoose.Types.ObjectId() }; activities.push(x); return x; });
   stub(HqActivity, "findByIdAndDelete", (id) => q(activities.splice(activities.findIndex((a) => String(a._id) === String(id)), 1)[0]));
@@ -753,94 +583,6 @@ test("week checklist: ticking a call logs it with the play, unticking removes it
   }
 });
 
-test("facebook: each group moves one step at a time (join, admin, offer, then answers)", () => {
-  const fb = require("../utils/hq/facebook");
-  const now = new Date("2026-11-03T15:00:00Z");
-  const g = { _id: "g1", name: "CNA Schedulers", status: "found", promo: "ask" };
-  assert.equal(fb.nextGroupStep(g, now).action, "join");
-  assert.equal(fb.nextGroupStep({ ...g, status: "requested" }, now).action, "joined");
-  assert.equal(fb.nextGroupStep({ ...g, status: "joined" }, now).action, "admin", "admin message before any offer");
-  assert.equal(fb.nextGroupStep({ ...g, status: "asked", askedAt: new Date("2026-11-01") }, now).action, "answer", "keep answering while waiting");
-  assert.equal(fb.nextGroupStep({ ...g, status: "asked", askedAt: new Date("2026-10-27") }, now).action, "admin_followup", "one nudge after 5 days");
-  assert.equal(fb.nextGroupStep({ ...g, status: "asked", askedAt: new Date("2026-10-27"), adminFollowedUpAt: new Date("2026-11-01") }, now).action, "answer");
-  assert.equal(fb.nextGroupStep({ ...g, status: "approved" }, now).action, "offer");
-  assert.equal(fb.nextGroupStep({ ...g, status: "approved", offerAt: now }, now).action, "answer");
-  assert.equal(fb.nextGroupStep({ ...g, status: "joined", promo: "allowed" }, now).action, "offer", "no need to ask when promotion is allowed");
-  assert.equal(fb.nextGroupStep({ ...g, status: "joined", promo: "none" }, now).action, "answer");
-  assert.equal(fb.nextGroupStep({ ...g, status: "left" }, now), null);
-  assert.deepEqual(fb.groupChange("admin", now), { status: "asked", askedAt: now });
-
-  const p = { _id: "p1", name: "Tina", status: "to_message", said: "WEEK" };
-  assert.equal(fb.nextPersonStep(p, now).action, "message");
-  assert.equal(fb.nextPersonStep({ ...p, status: "messaged", messagedAt: new Date("2026-11-02") }, now), null, "too soon to follow up");
-  assert.equal(fb.nextPersonStep({ ...p, status: "messaged", messagedAt: new Date("2026-10-30") }, now).action, "followup");
-  assert.equal(fb.nextPersonStep({ ...p, status: "replied" }, now).action, "call_booked");
-  assert.equal(fb.nextPersonStep({ ...p, status: "signed_up" }, now), null);
-});
-
-test("week plan: Facebook groups get their next step, everyone to message is added", () => {
-  const plan = require("../utils/hq/weekPlan");
-  const now = new Date("2026-11-03T15:00:00Z");
-  const play = { _id: "fbg", active: true, channel: "facebook", audience: ["scheduler"], weeklyTarget: 2, countsFrom: "activities" };
-  assert.equal(plan.listKind(play), "facebook");
-  const groups = [
-    { _id: "a", name: "Answers only", status: "joined", promo: "none", priority: 1, lastAnswerAt: new Date("2026-10-20") },
-    { _id: "b", name: "Needs admin", status: "joined", promo: "ask", priority: 2 },
-    { _id: "c", name: "To join", status: "found", priority: 1, members: 9000 },
-    { _id: "d", name: "Gone", status: "left" },
-  ];
-  const people = [
-    { _id: "p1", name: "Tina", status: "to_message", groupId: "b" },
-    { _id: "p2", name: "Rae", status: "to_message" },
-    { _id: "p3", name: "Done", status: "signed_up" },
-  ];
-  const out = plan.todosFor(play, { groups, people, now });
-  // Steps that move a group forward first (join, admin), capped at the target; people aren't capped.
-  assert.deepEqual(out.map((t) => [t.kind, t.refId, t.action]), [["fbgroup", "c", "join"], ["fbgroup", "b", "admin"], ["fbperson", "p1", "message"], ["fbperson", "p2", "message"]]);
-  assert.equal(out[2].title, "Message Tina (from Needs admin)");
-  // Once the admin was messaged (logged anywhere), refills don't repeat it; the group still counts against the cap.
-  const after = plan.todosFor(play, { groups: groups.map((g) => (g._id === "b" ? { ...g, status: "asked", askedAt: now } : g)), people, now, have: out });
-  assert.deepEqual(after, []);
-  // More: answers in other groups.
-  assert.deepEqual(plan.moreFor(play, { groups, now, have: out }).map((t) => t.refId), ["a"]);
-});
-
-test("facebook: logging an action moves the group forward and counts; undo puts it back", async () => {
-  const mongoose = require("mongoose");
-  const HqFbGroup = require("../models/hqFbGroupModel");
-  const HqActivity = require("../models/hqActivityModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const fbc = require("../controllers/hqFacebookController");
-  const gid = new mongoose.Types.ObjectId();
-  const playId = new mongoose.Types.ObjectId();
-  let group = { _id: gid, name: "CNA Schedulers", status: "joined", askedAt: null };
-  const acts = [];
-  const orig = [HqFbGroup.findById, HqFbGroup.updateOne, HqActivity.create, HqActivity.findById, HqActivity.deleteOne, HqPlaybookPlay.findOne];
-  const lean = (v) => ({ lean: async () => v, select: () => ({ lean: async () => v }) });
-  HqFbGroup.findById = () => lean(group);
-  HqFbGroup.updateOne = async (q, u) => { group = { ...group, ...u.$set }; };
-  HqActivity.create = async (a) => { const x = { ...a, _id: new mongoose.Types.ObjectId() }; acts.push(x); return x; };
-  HqActivity.findById = (id) => lean(acts.find((a) => String(a._id) === String(id)));
-  HqActivity.deleteOne = async (q) => acts.splice(acts.findIndex((a) => String(a._id) === String(q._id)), 1);
-  HqPlaybookPlay.findOne = () => lean({ _id: playId });
-  try {
-    const r = await fbc.logAction("group", gid, "admin", { notes: "Asked Jen" });
-    assert.equal(group.status, "asked");
-    assert.ok(group.askedAt);
-    assert.equal(acts.length, 1);
-    assert.equal(acts[0].kind, "facebook");
-    assert.equal(acts[0].fbAction, "admin");
-    assert.equal(String(acts[0].playId), String(playId), "counts toward the Facebook groups play");
-    assert.equal((await fbc.logAction("group", gid, "nonsense")).error, "Which action?");
-    assert.ok(await fbc.undoAction(r.activity._id));
-    assert.equal(group.status, "joined");
-    assert.equal(group.askedAt, null);
-    assert.equal(acts.length, 0);
-  } finally {
-    [HqFbGroup.findById, HqFbGroup.updateOne, HqActivity.create, HqActivity.findById, HqActivity.deleteOne, HqPlaybookPlay.findOne] = orig;
-  }
-});
-
 test("week plan: a short list says why, and content is spread over the weekdays", () => {
   const plan = require("../utils/hq/weekPlan");
   const now = new Date("2026-11-04T15:00:00Z");
@@ -865,80 +607,6 @@ test("week plan: a short list says why, and content is spread over the weekdays"
   assert.deepEqual([0, 1, 2].map((i) => plan.contentDay(i, 3)), [0, 2, 4]);
   assert.equal(plan.contentDay(0, 1), 1);
   assert.equal(plan.contentDay(6, 7), 1);
-});
-
-test("facebook: links typed without https:// still open Facebook; 'asked today' reads right", () => {
-  const fb = require("../utils/hq/facebook");
-  assert.equal(fb.fullUrl("facebook.com/groups/alconnect"), "https://facebook.com/groups/alconnect");
-  assert.equal(fb.fullUrl("www.facebook.com/groups/1"), "https://www.facebook.com/groups/1");
-  assert.equal(fb.fullUrl("https://www.facebook.com/groups/1"), "https://www.facebook.com/groups/1");
-  assert.equal(fb.fullUrl(""), "");
-  const now = new Date("2026-11-04T18:00:00Z");
-  assert.match(fb.nextGroupStep({ name: "G", status: "requested", requestedAt: new Date("2026-11-04T15:00:00Z") }, now).why, /^Asked today\./);
-  assert.equal(fb.groupTodos([{ _id: "g", name: "G", status: "found", url: "facebook.com/groups/g" }], { n: 1, now })[0].url, "https://facebook.com/groups/g");
-});
-
-test("playbook v9: the cold email gets the overtime and one-building versions, once", async () => {
-  const unV10 = stubV10();
-  const seed = require("../utils/hq/playbookSeed");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const pushes = [];
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.findOne, HqPlaybookPlay.updateOne];
-  const lean = (v) => ({ lean: async () => v, select: () => ({ lean: async () => v }) });
-  HqSync.findOne = (q) => lean(q.key === "playbook-seed" ? { data: { version: 8 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.findOne = (q) => lean(q.seedKey === "email-hprd" ? { _id: "e1", scripts: [{ label: "Email 1" }, { label: seed.EMAIL_HPRD_V9[0].label }] } : null);
-  HqPlaybookPlay.updateOne = async (q, u) => u.$push && pushes.push(u.$push.scripts.$each.map((x) => x.label));
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    unV10();
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.findOne, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.deepEqual(pushes, [seed.EMAIL_HPRD_V9.slice(1).map((x) => x.label)], "only the ones it doesn't have");
-  assert.ok(seed.PLAYS.find((p) => p.seedKey === "email-hprd").scripts.length >= 6, "new installs get them too");
-});
-
-test("playbook v10: drafts fill only untouched notes; scripts and newsletters are added once", async () => {
-  const v10 = require("../utils/hq/playbookDraftsV10");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const HqContentItem = require("../models/hqContentItemModel");
-  const notesSet = {};
-  const upserts = [];
-  const pushes = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne, HqContentItem.find, HqContentItem.updateOne];
-  const q = (v) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 9 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqContentItem.find = () =>
-    q([
-      { _id: "a", seedKey: "yt-callout", notes: "" },
-      { _id: "b", seedKey: "yt-staff-link", notes: "Turns Post 4 into a 2-minute screen recording." },
-      { _id: "c", seedKey: "li-tenth", notes: "My own draft" },
-    ]);
-  HqContentItem.updateOne = async (f, u) => {
-    if (u.$set) notesSet[f._id] = u.$set.notes;
-    if (u.$setOnInsert) upserts.push(f.seedKey);
-  };
-  HqPlaybookPlay.find = () => q([{ _id: "n", seedKey: "newsletter", scripts: [] }, { _id: "c1", seedKey: "calls-front-desk", scripts: [{ label: "Voicemail (scheduler)" }] }]);
-  // v11 runs after v10, so keep each update separately; [0] is v10's.
-  HqPlaybookPlay.updateOne = async (f, u) => (pushes[f._id] ||= []).push(u.$push ? u.$push.scripts.$each.map((x) => x.label) : []);
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne, HqContentItem.find, HqContentItem.updateOne] = orig;
-  }
-  assert.equal(notesSet.a, v10.DRAFTS["yt-callout"], "empty notes get the draft");
-  assert.equal(notesSet.b, v10.DRAFTS["yt-staff-link"], "the original one-liner counts as untouched");
-  assert.equal(notesSet.c, undefined, "your own notes stay");
-  assert.match(notesSet.a, /https:\/\/wisershifts\.com\/calculators\/call-out-cost-calculator/, "real links in content");
-  assert.deepEqual(upserts, ["nl-sched-callout", "nl-leaders-overtime"]);
-  assert.deepEqual(pushes.n[0], v10.SCRIPTS.newsletter.map((x) => x.label));
-  assert.ok(!pushes.c1[0].includes("Voicemail (scheduler)"), "a script you already have isn't added twice");
-  assert.ok(pushes.c1[0].length === v10.SCRIPTS["calls-front-desk"].length - 1);
-  assert.match(v10.NEW_ITEMS[0].notes, /\{\{ first_name\|default:"there" \}\}/, "newsletters use Klaviyo's first-name tag");
 });
 
 test("follow-ups: email 2 and 3 on their days, call-backs, retries after a voicemail, and stopping", () => {
@@ -982,57 +650,6 @@ test("follow-ups: email 2 and 3 on their days, call-backs, retries after a voice
   assert.ok(plan.stoppedIds(callActs, now).has("f4"));
 });
 
-test("playbook v11: follow-up days and call scripts by situation, added once", async () => {
-  const v11 = require("../utils/hq/playbookCallsV11");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const updates = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (v) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 10 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () =>
-    q([
-      { _id: "e1", seedKey: "email-hprd", scripts: [], followUps: [] },
-      { _id: "e2", seedKey: "email-operator", scripts: [], followUps: [3] },
-      { _id: "c1", seedKey: "calls-front-desk", scripts: [{ label: v11.CALL_SCRIPTS["calls-front-desk"][0].label }] },
-    ]);
-  HqPlaybookPlay.updateOne = async (f, u) => (updates[f._id] ??= u) // v11's own update; v13 runs after it;
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.deepEqual(updates.e1.$set.followUps, [4, 9]);
-  assert.equal(updates.e2?.$set?.followUps, undefined, "follow-up days you set are kept");
-  assert.equal(updates.c1.$push.scripts.$each.length, v11.CALL_SCRIPTS["calls-front-desk"].length - 1);
-});
-
-test("playbook v12: exact duplicate scripts are removed; one update at a time", async () => {
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const v = { label: "Voicemail (DON or administrator)", body: "Hi {First name}…" };
-  const set = {};
-  let finds = 0;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => {
-    if (x.key === "playbook-seed") finds += 1;
-    return q(x.key === "playbook-seed" ? { data: { version: 11 } } : null);
-  };
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "p1", scripts: [{ label: "With a setup", body: "a" }, v, { label: "No budget", body: "b" }, { ...v }, { label: "With a setup", body: "edited" }] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set[f._id] = u.$set.scripts);
-  try {
-    const pb = require("../controllers/hqPlaybookController");
-    await Promise.all([pb.ensureSeeded(), pb.ensureSeeded(), pb.ensureSeeded()]);
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(finds, 1, "three requests at once run the update once");
-  assert.deepEqual(set.p1.map((x) => x.label), ["With a setup", "Voicemail (DON or administrator)", "No budget", "With a setup"], "only the exact copy goes; an edited one with the same name stays");
-});
-
 test("playbook update: another server holding the update means this one skips it", async () => {
   const HqSync = require("../models/hqSyncModel");
   const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
@@ -1050,85 +667,6 @@ test("playbook update: another server holding the update means this one skips it
     [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find] = orig;
   }
   assert.equal(ran, false);
-});
-
-test("playbook v13: plain-word scripts replace the seeded ones; yours and your edits stay", async () => {
-  const v13 = require("../utils/hq/playbookScriptsV13");
-  const v11 = require("../utils/hq/playbookCallsV11");
-  const seed = require("../utils/hq/playbookSeed");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const lead = seed.PLAYS.find((p) => p.seedKey === "calls-leadership");
-  const old = lead.scripts[0]; // "With a setup", never edited
-  const edited = { ...v11.CALL_SCRIPTS["calls-leadership"][1], body: "My own words" };
-  const mine = { label: "My opener", body: "Hello there" };
-  const set = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 12 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () =>
-    q([
-      { _id: "l", seedKey: "calls-leadership", steps: lead.steps, scripts: [old, edited, v11.CALL_SCRIPTS["calls-leadership"][0], mine] },
-      { _id: "f", seedKey: "calls-front-desk", steps: ["my steps"], scripts: [] },
-      { _id: "n", seedKey: "linkedin-posts", scripts: [{ label: "Post formula", body: "x" }] },
-    ]);
-  HqPlaybookPlay.updateOne = async (f, u) => (set[f._id] ??= u.$set) // v13's own update; v14 runs after it;
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  const labels = set.l.scripts.map((x) => x.label);
-  assert.deepEqual(labels.slice(0, v13.SCRIPTS["calls-leadership"].length), v13.SCRIPTS["calls-leadership"].map((x) => x.label));
-  assert.deepEqual(set.l.scripts.slice(-2), [edited, mine], "edited and your own scripts stay, after the new ones");
-  assert.ok(!labels.includes("With a setup"));
-  assert.deepEqual(set.l.steps, v13.STEPS["calls-leadership"]);
-  assert.equal(set.f.steps, undefined, "steps you changed stay");
-  assert.equal(set.n?.scripts, undefined, "campaigns without new scripts keep their scripts");
-});
-
-test("playbook v13 scripts: names This week relies on, and no unexplained shorthand", () => {
-  const { SCRIPTS } = require("../utils/hq/playbookScriptsV13");
-  for (const key of ["email-hprd", "email-operator"]) {
-    const list = SCRIPTS[key];
-    assert.match(list.find((x) => x.subject).label, /^Email 1/);
-    for (const n of [2, 3]) assert.ok(list.find((x) => new RegExp(`^Email ${n}\\b`).test(x.label)), `${key} Email ${n}`);
-  }
-  for (const key of ["calls-front-desk", "calls-leadership"]) assert.ok(SCRIPTS[key].some((x) => /voicemail/i.test(x.label)));
-  const all = Object.values(SCRIPTS).flat();
-  for (const x of all) {
-    assert.doesNotMatch(x.body, /\bcensus\b|\bHPRD\b|snapshot|most (administrators|EDs|leaders) I talk to|nearby building/i, x.label);
-  }
-});
-
-test("playbook v14: the leadership call opens with a question; nothing assumes they're a customer", async () => {
-  const v13 = require("../utils/hq/playbookScriptsV13");
-  const v14 = require("../utils/hq/playbookScriptsV14");
-  const seed = require("../utils/hq/playbookSeed");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const lead = seed.PLAYS.find((p) => p.seedKey === "calls-leadership");
-  const mine = { label: "My opener", body: "Hello" };
-  let set = null;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 13 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "l", seedKey: "calls-leadership", steps: v13.STEPS["calls-leadership"], who: lead.who, when: "My own timing", scripts: [...v13.SCRIPTS["calls-leadership"], mine] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => (set ??= u.$set); // v14's own update; v16 runs after it
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.scripts[0].label, "1. First call: open with a question");
-  assert.deepEqual(set.scripts.at(-1), mine);
-  assert.equal(set.scripts.length, v14.LEADERSHIP.length + 1, "the v13 versions are gone");
-  assert.deepEqual(set.steps, v14.STEPS);
-  assert.equal(set.who, v14.WHO);
-  assert.equal(set.when, undefined, "your own wording stays");
-  for (const x of v14.LEADERSHIP) assert.doesNotMatch(x.body, /has been building your schedules|already builds|already uses WiserShifts/i, x.label);
 });
 
 test("call context: what HQ knows, and whether you really spoke with their scheduler", () => {
@@ -1153,40 +691,6 @@ test("call context: what HQ knows, and whether you really spoke with their sched
   assert.equal(leader.history.length, 2);
   assert.equal(leader.schedulerName, "Sarah");
   assert.equal(leader.spokeOn, "Oct 28");
-});
-
-test("playbook v15: cold email names say which, when and what; seeded ones replaced, yours kept", async () => {
-  const v13 = require("../utils/hq/playbookScriptsV13");
-  const v15 = require("../utils/hq/playbookEmailsV15");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const mine = { label: "My subject test", subject: "Hi", body: "Mine" };
-  const set = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 14 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "h", seedKey: "email-hprd", scripts: [...v13.SCRIPTS["email-hprd"], mine] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => (set[f._id] ??= u.$set) // v15's own update; v16 runs after it;
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.h.scripts.length, v15.SCRIPTS["email-hprd"].length + 1);
-  assert.deepEqual(set.h.scripts.at(-1), mine);
-  assert.ok(!set.h.scripts.some((x) => /several buildings/i.test(x.label)), "the operator email lives in its own campaign");
-
-  for (const [k, list] of Object.entries(v15.SCRIPTS)) {
-    for (const x of list) {
-      assert.match(x.label, /^(Email \d|Reply|Assisted living) · /, `${k}: ${x.label}`);
-      assert.ok(x.subject, `${k}: ${x.label} has a subject`);
-      assert.doesNotMatch(x.body, /\{(?!First name\}|Building\}|Your name\}|calculator link\}|call-out calculator\}|operators link\}|signup link\})[^}]*\}/, `${k}: ${x.label} only uses placeholders This week fills`);
-    }
-    const first = list.find((x) => x.subject);
-    assert.match(first.label, /^Email 1 /, `${k}: the first script is the first email`);
-  }
-  for (const k of ["email-hprd", "email-operator"]) assert.match(v15.SCRIPTS[k][0].body, /I'm \{Your name\}/, `${k}: the first email says who you are`);
 });
 
 test("call context: building type, and assisted living is spotted", () => {
@@ -1253,39 +757,6 @@ test("no longer works there: a contact is marked left and their replacement adde
   }
 });
 
-test("playbook v16: campaign names say where they happen; your own wording stays", async () => {
-  const seed = require("../utils/hq/playbookSeed");
-  const v13 = require("../utils/hq/playbookScriptsV13");
-  const v16 = require("../utils/hq/playbookNamesV16");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const op = seed.PLAYS.find((p) => p.seedKey === "email-operator");
-  const fd = seed.PLAYS.find((p) => p.seedKey === "calls-front-desk");
-  const set = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 15 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () =>
-    q([
-      { _id: "o", seedKey: "email-operator", title: op.title, who: op.who, goal: op.goal, when: op.when, steps: op.steps, scripts: [] },
-      { _id: "f", seedKey: "calls-front-desk", title: "My call campaign", steps: fd.steps, scripts: v13.SCRIPTS["calls-front-desk"] },
-    ]);
-  HqPlaybookPlay.updateOne = async (f, u) => (set[f._id] ??= u.$set); // v16's own update; v17 runs after it
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.o.title, "Email: companies with several buildings");
-  assert.equal(set.o.goal, "Try WiserShifts free in one of their buildings for a month.");
-  assert.ok(!JSON.stringify(set.o).includes("demo"), "no demo link that doesn't exist");
-  assert.equal(set.f.title, undefined, "a name you changed stays");
-  assert.deepEqual(set.f.steps, v16.CAMPAIGNS["calls-front-desk"].steps);
-  assert.ok(set.f.scripts.some((x) => x.body.includes("Calls: DONs and administrators")));
-  for (const c of Object.values(v16.CAMPAIGNS)) assert.match(c.title, /^(Calls|Email|LinkedIn|YouTube|Google|Facebook): /);
-});
-
 test("blog: titles match give or take a few words; posts count once toward the blog campaign", async () => {
   const blog = require("../utils/hq/blog");
   assert.ok(blog.sameTitle("Printable weekly CNA schedule template", "Free Weekly CNA Schedule Template (Printable PDF and Excel)"));
@@ -1319,28 +790,6 @@ test("blog: titles match give or take a few words; posts count once toward the b
   }
 });
 
-test("playbook v17: the search campaign is called the blog", async () => {
-  const seed = require("../utils/hq/playbookSeed");
-  const v16 = require("../utils/hq/playbookNamesV16");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const st = seed.PLAYS.find((p) => p.seedKey === "search-templates");
-  let set = null;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 16 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "s", seedKey: "search-templates", title: v16.CAMPAIGNS["search-templates"].title, steps: st.steps }]);
-  HqPlaybookPlay.updateOne = async (f, u) => (set ??= u.$set); // v17's own update; v18 runs after it
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.title, "Blog (for Google and SEO)");
-  assert.ok(set.steps.some((x) => /Contentful/.test(x)));
-});
-
 test("week view: a blog campaign piece renders, and one already on the blog shows as done", async () => {
   const { view } = require("../controllers/hqWeekController")._test;
   const HqActivity = require("../models/hqActivityModel");
@@ -1369,30 +818,6 @@ test("week view: a blog campaign piece renders, and one already on the blog show
   }
 });
 
-test("playbook v18: the blog is one post a week", async () => {
-  const seed = require("../utils/hq/playbookSeed");
-  const v16 = require("../utils/hq/playbookNamesV16");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const st = seed.PLAYS.find((p) => p.seedKey === "search-templates");
-  let set = null;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 17 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "s", seedKey: "search-templates", weeklyTarget: 0.5, volume: st.volume, steps: v16.BLOG_V17.steps }]);
-  // Later versions update the same play again (v34 pauses Facebook): keep every change.
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = { ...(set || {}), ...u.$set }); // v20 adds a play with $setOnInsert
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.weeklyTarget, 1);
-  assert.equal(set.volume, "1 post a week.");
-  assert.match(set.steps[0], /a week/);
-});
-
 test("week plan: a weekly blog gets the next idea, skipping one that's already on the blog", () => {
   const plan = require("../utils/hq/weekPlan");
   const play = { _id: "pb", seedKey: "search-templates", channel: "blog", countsFrom: "content", weeklyTarget: 1, active: true };
@@ -1403,173 +828,6 @@ test("week plan: a weekly blog gets the next idea, skipping one that's already o
   const posts = [{ title: "Free Weekly CNA Schedule Template (Printable PDF and Excel)", publishDate: "2026-10-30T12:00:00Z" }];
   const out = plan.todosFor(play, { items, posts, now: new Date("2026-11-09T15:00:00Z"), weekStart: new Date("2026-11-09T05:00:00Z") });
   assert.deepEqual(out.map((t) => t.refId), ["i2"]);
-});
-
-test("playbook v19: Facebook groups is one play that fits every group's rules", async () => {
-  const seed = require("../utils/hq/playbookSeed");
-  const v19 = require("../utils/hq/playbookFacebookV19");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const fbPlay = seed.FB_GROUPS_PLAY;
-  const mine = { label: "My own script", body: "Something I wrote." };
-  let set = null;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 18 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "f", seedKey: "facebook-groups", ...fbPlay, scripts: [...fbPlay.scripts, mine] }]);
-  // Later versions update the same play again (v34 pauses Facebook): keep every change.
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set = { ...(set || {}), ...u.$set }); // v20 adds a play with $setOnInsert
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.weeklyTarget, 2);
-  assert.deepEqual(set.steps, v19.STEPS);
-  assert.deepEqual(set.scripts.at(-1), mine, "your own script stays, after ours");
-  assert.equal(set.scripts.length, v19.SCRIPTS.length + 1, "the old seeded scripts are gone");
-  const all = set.scripts.map((s) => s.body).join("\n");
-  assert.doesNotMatch(all, /message us|DM me|contact (me|us) directly/i, "nothing that gets a Page banned");
-});
-
-test("Facebook hints: never DM someone who just commented", () => {
-  const fb = require("../utils/hq/facebook");
-  const step = fb.nextPersonStep({ name: "Ann", status: "to_message" });
-  assert.match(step.why, /Only if they asked/);
-  assert.match(fb.nextGroupStep({ name: "G", status: "joined", promo: "none" }).why, /no links/);
-});
-
-test("playbook v20: a Referral partners play is added once, at the end", async () => {
-  const v20 = require("../utils/hq/playbookReferralsV20");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const run = async (plays) => {
-    const inserts = [];
-    const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-    HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 19 } } : null);
-    HqSync.updateOne = async () => ({});
-    HqPlaybookPlay.find = () => q(plays);
-    HqPlaybookPlay.updateOne = async (f, u) => u.$setOnInsert && inserts.push({ f, doc: u.$setOnInsert });
-    try {
-      await require("../controllers/hqPlaybookController").ensureSeeded();
-    } finally {
-      [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-    }
-    return inserts;
-  };
-  const added = (await run([{ _id: "a", seedKey: "calls-front-desk", order: 3 }, { _id: "b", seedKey: null, order: 7 }])).filter((x) => x.f.seedKey === "referral-partners");
-  assert.equal(added.length, 1);
-  assert.equal(added[0].f.seedKey, "referral-partners");
-  assert.equal(added[0].doc.order, 8, "after the last play");
-  assert.equal(added[0].doc.scripts.length, v20.SCRIPTS.length);
-  assert.match(added[0].doc.scripts.map((s) => s.body).join(" "), /\$250/);
-  assert.equal((await run([{ _id: "r", seedKey: "referral-partners", order: 2 }])).filter((x) => x.f.seedKey === "referral-partners").length, 0, "not added twice");
-});
-
-test("playbook v21: referral partners for anyone, one generic first email; your scripts stay", async () => {
-  const v20 = require("../utils/hq/playbookReferralsV20");
-  const v21 = require("../utils/hq/playbookReferralsV21");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const mine = { label: "My Silver Comet ask", body: "Written by me." };
-  let set = null;
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 20 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "r", seedKey: "referral-partners", ...v20.PLAY, scripts: [...v20.SCRIPTS, mine] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && (set ??= u.$set); // v21's own update; v22 runs after it
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.equal(set.title, "Referral partners");
-  assert.deepEqual(set.steps, v21.STEPS);
-  assert.equal(set.scripts.length, v21.SCRIPTS.length + 1);
-  assert.deepEqual(set.scripts.at(-1), mine, "your own script stays, after ours");
-  assert.equal(set.scripts.filter((s) => /^First email · Any partner/.test(s.label)).length, 1);
-  assert.ok(!set.scripts.some((s) => s.label === "First email · Short version"), "the nurse-only versions are gone");
-});
-
-test("playbook v22: the flat deal says monthly or yearly; a percentage deal is added once", async () => {
-  const v21 = require("../utils/hq/playbookReferralsV21");
-  const v22 = require("../utils/hq/playbookReferralsV22");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const run = async (scripts) => {
-    let set = null;
-    const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-    HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 21 } } : null);
-    HqSync.updateOne = async () => ({});
-    HqPlaybookPlay.find = () => q([{ _id: "r", seedKey: "referral-partners", scripts }]);
-    // Only this play's changes (v35 also turns the Facebook page back on).
-    HqPlaybookPlay.updateOne = async (f, u) => u.$set && f._id === "r" && (set = u.$set);
-    try {
-      await require("../controllers/hqPlaybookController").ensureSeeded();
-    } finally {
-      [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-    }
-    return set.scripts;
-  };
-  const out = await run(v21.SCRIPTS);
-  const labels = out.map((s) => s.label);
-  assert.equal(labels.filter((l) => l.startsWith("The deal")).length, 2);
-  assert.equal(labels.indexOf(v22.PERCENT.label), labels.indexOf(v22.FLAT.label) + 1, "percentage right after flat");
-  assert.match(out.find((s) => s.label === v22.FLAT.label).body, /monthly or yearly/);
-  const edited = v21.SCRIPTS.map((s) => (s.label.startsWith("The deal") ? { ...s, body: "My own deal terms." } : s));
-  const kept = await run(edited);
-  assert.ok(kept.some((s) => s.body === "My own deal terms."), "an edited deal stays");
-  assert.ok(kept.some((s) => s.label === v22.PERCENT.label));
-});
-
-test("playbook v23: polls become tips, only where untouched", async () => {
-  const v23 = require("../utils/hq/playbookNoPollsV23");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const HqContentItem = require("../models/hqContentItemModel");
-  const old = (p) => `When: ${p.when}\n\n${p.body}${p.visual ? `\n\nVisual: ${p.visual}` : ""}`;
-  const sets = {};
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne, HqContentItem.find, HqContentItem.updateOne];
-  const q = (v) => ({ select: () => ({ lean: async () => v }), lean: async () => v });
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 22 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqContentItem.find = () =>
-    q([
-      { _id: "p3", seedKey: "li-plan-3", title: `Post 3: ${v23.OLD.linkedin[3].title}`, notes: old(v23.OLD.linkedin[3]), status: "ready" },
-      { _id: "p9", seedKey: "li-plan-9", title: `Post 9: ${v23.OLD.linkedin[9].title}`, notes: "My own version", status: "ready" },
-      { _id: "p14", seedKey: "li-plan-14", title: `Post 14: ${v23.OLD.linkedin[14].title}`, notes: old(v23.OLD.linkedin[14]), status: "published" },
-      { _id: "fb", seedKey: "fb-poll-longest", title: v23.OLD.facebookTitles["fb-poll-longest"], notes: v23.OLD.facebook["fb-poll-longest"], status: "idea" },
-      { _id: "fbp", seedKey: "fbp-question", title: v23.OLD.facebookTitles["fbp-question"], notes: v23.OLD.facebookNotes["fbp-question"], status: "idea" },
-    ]);
-  HqContentItem.updateOne = async (f, u) => (sets[f._id] = u.$set);
-  HqPlaybookPlay.find = () =>
-    q([
-      { _id: "li", seedKey: "linkedin-posts", scripts: [{ label: "Post formula", body: v23.OLD.postFormula }, v23.OLD.pollFormula, { label: "Mine", body: "x" }] },
-      { _id: "page", seedKey: "facebook-page", steps: ["Set it up once.", v23.PAGE_STEP.from] },
-    ]);
-  // Later versions update the same play again (v34: audience, pausing Facebook): keep every change.
-  HqPlaybookPlay.updateOne = async (f, u) => (sets[f._id] = { ...(sets[f._id] || {}), ...(u.$set || {}) });
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne, HqContentItem.find, HqContentItem.updateOne] = orig;
-  }
-  assert.equal(sets.p3.title, "Post 3: Three checks before you publish");
-  assert.doesNotMatch(sets.p3.notes, /poll/i);
-  assert.match(sets.p3.notes, /^When: Week 1/);
-  assert.equal(sets.p9, undefined, "your own draft stays");
-  assert.equal(sets.p14, undefined, "a published post stays");
-  assert.equal(sets.fb.title, v23.FACEBOOK["fb-poll-longest"].title);
-  assert.equal(sets.fbp.notes, v23.FACEBOOK["fbp-question"].notes);
-  assert.deepEqual(sets.li.scripts.map((x) => x.label), ["Post formula", "Tip formula", "Mine"]);
-  assert.doesNotMatch(sets.li.scripts[0].body, /question people can answer/);
-  assert.deepEqual(sets.page.steps, ["Set it up once.", v23.PAGE_STEP.to]);
-  const seedText = JSON.stringify(require("../utils/hq/linkedinPosts.json")) + JSON.stringify(require("../utils/hq/playbookDraftsV10")).replaceAll("fb-poll-longest", "");
-  assert.doesNotMatch(seedText, /\bpoll\b/i, "new setups get no polls either");
 });
 
 test("workspace tags: tagged workspaces drop out of HQ's lists and counts; real is the default", async () => {
@@ -1603,129 +861,6 @@ test("workspace tags: tagged workspaces drop out of HQ's lists and counts; real 
     [HqWorkspaceTag.find, Tenant.find, User.find, User.aggregate, Schedule.aggregate, LaborSettings.find] = orig;
   }
   assert.ok(tags.KINDS.real && tags.KINDS.test && tags.KINDS.app_review && tags.KINDS.demo);
-});
-
-test("playbook v24: champions first; your scripts and edits stay", async () => {
-  const v24 = require("../utils/hq/playbookChampionsV24");
-  const v13 = require("../utils/hq/playbookScriptsV13");
-  const seed = require("../utils/hq/playbookSeed");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const mine = { label: "My own opener", body: "Hey, it's me." };
-  const plays = [
-    { _id: "fd", seedKey: "calls-front-desk", order: 0, title: "Front desk to scheduler, free setup", who: "The scheduler or staffing coordinator.", steps: seed.PLAYS[0].steps, scripts: [...v13.SCRIPTS["calls-front-desk"], mine] },
-    { _id: "ld", seedKey: "calls-leadership", order: 1, title: "My renamed call", who: "", steps: ["my step"], scripts: [] },
-    { _id: "hp", seedKey: "email-hprd", order: 2, active: true },
-  ];
-  const meta = {
-    overview: "WiserShifts sells two ways at once.",
-    buyers: [
-      { key: "scheduler", name: "Schedulers", who: "My own words about schedulers.", promise: "keep" },
-      { key: "director", name: "DONs, EDs and administrators", how: "Cold email from your own inbox, the follow-up call, LinkedIn posts, the leaders' Klaviyo email." },
-      { key: "operator", name: "Regional operators and owners" },
-    ],
-  };
-  const sets = [];
-  const inserts = [];
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 23 } } : { data: meta });
-  HqSync.updateOne = async (f, u) => f.key === "playbook" && u.$set && sets.push(u.$set);
-  HqPlaybookPlay.find = (f) => q(f?.seedKey?.$in ? plays.filter((p) => f.seedKey.$in.includes(p.seedKey)) : plays);
-  HqPlaybookPlay.updateOne = async (f, u) => (u.$setOnInsert ? inserts.push(u.$setOnInsert) : sets.push({ id: f._id, ...u.$set }));
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  const fd = sets.find((s) => s.id === "fd");
-  assert.equal(fd.title, v24.PLAY_TEXT["calls-front-desk"].title.to);
-  assert.deepEqual(fd.scripts.map((s) => s.label), [...v24.FRONT_DESK.map((s) => s.label), "My own opener"], "ours replaced, yours kept after");
-  assert.deepEqual(fd.steps, v24.FRONT_DESK_STEPS);
-  // v25 runs next (on what v24 saved, in a real database).
-  const ld = sets.find((s) => s.id === "ld");
-  assert.equal(ld.title, undefined, "your title stays");
-  assert.equal(ld.steps, undefined, "your steps stay");
-  assert.equal(ld.who, v24.PLAY_TEXT["calls-leadership"].who.to);
-  assert.equal(ld.scripts.length, v24.EXECUTIVE.length);
-  assert.equal(inserts.filter((p) => p.seedKey === v24.REFERRAL_KEY).length, 1);
-  assert.equal(sets.find((s) => s.id === "hp")?.active, false, "cold email to executive directors is paused");
-  const m = sets.find((s) => s["data.buyers"]);
-  const [sch, dir, op] = m["data.buyers"];
-  assert.equal(sch.name, v24.BUYERS.scheduler.name);
-  assert.equal(sch.who, "My own words about schedulers.", "your words stay");
-  assert.equal(sch.promise, "keep");
-  assert.equal(dir.how, v24.BUYERS.director.how);
-  assert.deepEqual(op, meta.buyers[2]);
-  assert.match(m["data.overview"], /^Champions first/);
-  assert.match(m["data.overview"], /WiserShifts sells two ways at once\.$/);
-});
-
-test("playbook v25: front desk first; renamed only where untouched, cold ED email paused", async () => {
-  const v24 = require("../utils/hq/playbookChampionsV24");
-  const v25 = require("../utils/hq/playbookFrontDeskV25");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const plays = [
-    { _id: "fd", seedKey: "calls-front-desk", title: v24.PLAY_TEXT["calls-front-desk"].title.to, steps: v24.FRONT_DESK_STEPS },
-    { _id: "ld", seedKey: "calls-leadership", title: "My own name", when: v24.PLAY_TEXT["calls-leadership"].when.to, steps: ["mine"] },
-    { _id: "hp", seedKey: "email-hprd", active: true },
-    { _id: "op", seedKey: "email-operator", active: true },
-  ];
-  const sets = new Map();
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 24 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q(plays);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && !sets.has(f._id) && sets.set(f._id, u.$set); // v25's change (v26 runs after it)
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  assert.match(sets.get("fd").title, /^Call the front desk: reach a department head/);
-  assert.deepEqual(sets.get("fd").steps, v25.FRONT_DESK_STEPS);
-  assert.equal(sets.get("ld").title, undefined, "your name stays");
-  assert.equal(sets.get("ld").steps, undefined, "your steps stay");
-  assert.match(sets.get("ld").when, /^Only after a department head/);
-  assert.equal(sets.get("hp").active, false);
-  assert.notEqual(sets.get("op")?.active, false, "operator emails keep running");
-});
-
-test("playbook v26: one calls list; the executive director campaign turns off; no new operator emails", async () => {
-  const v16 = require("../utils/hq/playbookNamesV16");
-  const v26 = require("../utils/hq/playbookOneListV26");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const mine = { label: "My opener", body: "Hi" };
-  const plays = [
-    { _id: "fd", seedKey: "calls-front-desk", title: v16.CAMPAIGNS["calls-front-desk"].title, steps: v16.CAMPAIGNS["calls-front-desk"].steps, scripts: [mine] },
-    { _id: "ld", seedKey: "calls-leadership", active: true },
-    { _id: "op", seedKey: "email-operator", active: true },
-    { _id: "mine", seedKey: null, title: "Calls: my own list", active: true },
-  ];
-  const sets = new Map();
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 25 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q(plays);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...u.$set, ...(sets.get(f._id) || {}) }); // v26's change wins (later versions run on what it saved, in a real database)
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  const fd = sets.get("fd");
-  assert.equal(fd.title, "Calls (reach a department head)", "the v16 name is ours too, so it changes (v31 renames it again after)");
-  assert.deepEqual(fd.steps, v26.STEPS);
-  assert.equal(fd.scripts[0].label, "My opener", "yours stay first");
-  assert.ok(fd.scripts.some((x) => /^Executive director · 1\. Their department head sent you/.test(x.label)));
-  assert.equal(sets.get("ld").active, false);
-  assert.equal(sets.get("op").startNew, false);
-  assert.equal(sets.get("op").active, false, "v29 then turns it off altogether");
-  assert.equal(sets.has("mine"), false);
 });
 
 test("groups: every facility sits in a group; placeholders for the ones we only count", () => {
@@ -1811,83 +946,6 @@ test("grow inside a group: facilities to find, facilities to call, tests left ou
   assert.equal(u.reach.length, 0);
 });
 
-test("Cavalier cleanup: one group, Silver Comet one facility in it, people at the right level", () => {
-  const { planCavalier } = require("../utils/hq/cleanupCavalierV27");
-  const plan = planCavalier({
-    facilities: [
-      { _id: "sg", name: "Silver Comet", group: "Silver Comet", accountType: "group" },
-      { _id: "s1", name: "Silver Comet", group: "Silver Comet", tenantId: "t1", city: "" },
-      { _id: "s2", name: "Silver Comet Assisted Living", group: "Cavalier Senior Living", city: "Atlanta", frontDeskPhone: "404-555-0100" },
-      { _id: "cg", name: "Cavalier Senior Living", group: "Cavalier Senior Living", accountType: "group" },
-      { _id: "ce", name: "Cavalier Senior Living", group: "Cavalier Senior Living" },
-      { _id: "cp", name: "Cavalier Senior Living · Facility 2", group: "Cavalier Senior Living", placeholder: true },
-    ],
-    contacts: [
-      { _id: "e", name: "Ellen Fry", facilityId: "ce" },
-      { _id: "m", name: "Melanie Hendricks", facilityId: "s2" },
-      { _id: "a", name: "Amanda Cole", facilityId: "sg" },
-      { _id: "x", name: "Amanda Elsewhere", facilityId: "zz", group: "Other Group" },
-    ],
-  });
-  assert.equal(plan.keepGroupId, "cg");
-  assert.equal(plan.silverId, "s1", "the one with the workspace is kept");
-  assert.deepEqual(plan.remove.sort(), ["ce", "s2", "sg"], "placeholders stay");
-  assert.deepEqual(plan.update.find((u) => u.id === "s1").set, { city: "Atlanta", frontDeskPhone: "404-555-0100", group: "Cavalier Senior Living", placeholder: false, accountType: "building" });
-  assert.deepEqual(plan.moveContacts.map((m) => `${m.id}:${m.to}`), ["e:group", "m:silver", "a:silver"], "an Amanda elsewhere isn't touched");
-
-  // Nothing but a Silver Comet group record: it becomes the facility, and the Cavalier group is made.
-  const p2 = planCavalier({ facilities: [{ _id: "sg", name: "Silver Comet", group: "Silver Comet", accountType: "group", tenantId: "t1" }], contacts: [] });
-  assert.ok(p2.createGroup && p2.createGroup.name === "Cavalier Senior Living");
-  assert.equal(p2.silverId, "sg");
-  assert.deepEqual(p2.remove, []);
-  assert.equal(p2.update.find((u) => u.id === "sg").set.accountType, "building");
-});
-
-test("playbook v30: the group scripts (step 4) join the calls campaign once", async () => {
-  const { GROUP_SCRIPTS } = require("../utils/hq/playbookGroupScriptsV30");
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const mine = { label: "Mine", body: "Hi" };
-  const sets = new Map();
-  const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 29 } } : null);
-  HqSync.updateOne = async () => ({});
-  HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", scripts: [mine, GROUP_SCRIPTS[0]] }]);
-  HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
-  try {
-    await require("../controllers/hqPlaybookController").ensureSeeded();
-  } finally {
-    [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-  }
-  // Run from the start, the last version (v33) leaves the direct scripts, then yours.
-  const { PLAYS } = require("../utils/hq/playbookDirectV33");
-  assert.deepEqual(sets.get("fd").scripts.map((x) => x.label), [...PLAYS["calls-front-desk"].map((x) => x.label), "Mine"], "every seeded script once, yours kept");
-});
-
-test("playbook v31: the calls campaign is named for its three steps, unless you renamed it", async () => {
-  const HqSync = require("../models/hqSyncModel");
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const q = (x) => ({ select: () => ({ lean: async () => x }), lean: async () => x });
-  const run = async (title) => {
-    const sets = new Map();
-    const orig = [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-    HqSync.findOne = (x) => q(x.key === "playbook-seed" ? { data: { version: 30 } } : null);
-    HqSync.updateOne = async () => ({});
-    HqPlaybookPlay.find = () => q([{ _id: "fd", seedKey: "calls-front-desk", title }, { _id: "rc", seedKey: "email-recaps", title: "Email: the recap after a call" }]);
-    HqPlaybookPlay.updateOne = async (f, u) => u.$set && sets.set(f._id, { ...(sets.get(f._id) || {}), ...u.$set });
-    try {
-      await require("../controllers/hqPlaybookController").ensureSeeded();
-    } finally {
-      [HqSync.findOne, HqSync.updateOne, HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = orig;
-    }
-    assert.equal(sets.get("rc")?.title, "Email: recap after each call → reminder before the setup");
-    return sets.get("fd")?.title;
-  };
-  assert.equal(await run("Calls (reach a department head)"), "Calls: front desk → department head → executive director");
-  assert.equal(await run("My calls"), undefined);
-});
-
 test("groups: a facility on a test workspace never counts, and placeholders aren't proof", () => {
   const { groupTodos } = require("../utils/hq/groups");
   const now = new Date("2026-11-30T15:00:00Z");
@@ -1966,31 +1024,6 @@ test("deleting a group deletes its facilities, people and to-dos; a facility wit
   assert.deepEqual(calls.todos, [gid, "a", "p1", "p2"], "their to-dos come off the list");
   assert.deepEqual(calls.kept, [["b"], { group: "" }], "Silver Comet has a workspace: it stays, on its own");
   assert.deepEqual(out.kept, ["Silver Comet"]);
-});
-
-test("playbook v33: direct scripts replace every seeded one (edited too); yours stay", async () => {
-  const HqPlaybookPlay = require("../models/hqPlaybookPlayModel");
-  const v33 = require("../utils/hq/playbookDirectV33");
-  const v24 = require("../utils/hq/playbookChampionsV24");
-  const v26 = require("../utils/hq/playbookOneListV26");
-  const keep = [HqPlaybookPlay.find, HqPlaybookPlay.updateOne];
-  const sets = new Map();
-  HqPlaybookPlay.find = () => ({ select: () => ({ lean: async () => [
-    { _id: "fd", seedKey: "calls-front-desk", steps: v26.STEPS, scripts: [{ ...v24.PLAY_TEXT["calls-front-desk"].scripts[0], body: "edited" }, { label: "My own opener", body: "mine" }] },
-    { _id: "rc", seedKey: "email-recaps", steps: ["mine"], scripts: [] },
-  ] }) });
-  HqPlaybookPlay.updateOne = async (f, u) => sets.set(f._id, u.$set);
-  try {
-    await require("../controllers/hqPlaybookController")._migrateV33();
-  } finally {
-    [HqPlaybookPlay.find, HqPlaybookPlay.updateOne] = keep;
-  }
-  const fd = sets.get("fd").scripts.map((x) => x.label);
-  assert.deepEqual(fd, [...v33.PLAYS["calls-front-desk"].map((x) => x.label), "My own opener"], "the edited seeded opener is replaced; yours stays last");
-  assert.deepEqual(sets.get("fd").steps, v33.CALL_STEPS);
-  assert.equal(sets.get("rc").steps, undefined, "edited steps stay");
-  assert.ok(fd.some((l) => /^\d+\. Department head: open/.test(l)) && fd.some((l) => /^Executive director · .*department head sent you/i.test(l)) && fd.some((l) => /^Group · .*already uses it/.test(l)), "labels This week picks by");
-  assert.match(v33.CALLS[0].body, /transfer me to the person in charge of building the weekly schedules for your nurses and aides/);
 });
 
 test("this week's to-dos show a facility's and a person's current name", () => {

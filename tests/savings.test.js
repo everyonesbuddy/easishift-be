@@ -66,7 +66,7 @@ test("price follows the pricing page: free, then by people per location", () => 
 
 test("the HQ summary line and the email read right, and the public view hides the email", () => {
   const e = estimate(SAMPLE);
-  assert.equal(_test.summaryLine(e), "Savings snapshot $54,216 a year · 60 people · 1 location");
+  assert.equal(_test.summaryLine(e), "Savings snapshot $54,200 a year · 60 people · 1 location");
   const { html, text } = _test.snapshotEmail({ est: e, company: "Oak <Ridge>", link: _test.linkFor("abc12345") });
   assert.match(html, /Oak &lt;Ridge&gt;/);
   assert.match(html, /https:\/\/wisershifts\.com\/savings\/abc12345/);

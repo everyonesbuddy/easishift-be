@@ -9,7 +9,8 @@ const LINE = "Cut agency and overtime spend. Happier staff.";
 const CODE_RE = /^[A-Za-z0-9_-]{6,16}$/;
 
 const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
-const usd = (n) => `$${Math.round(Number(n) || 0).toLocaleString("en-US")}`;
+// Estimates, so to the nearest $100.
+const usd = (n) => `$${(Math.round((Number(n) || 0) / 100) * 100).toLocaleString("en-US")}`;
 const escapeHtml = (value = "") =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 

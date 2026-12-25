@@ -227,12 +227,8 @@ const ROUTES = [
   ["get", "/public/tenants/{tenantId}/logo", "Other", "Workspace logo image", { auth: "none" }],
   ["get", "/public/blog", "Other", "Published blog posts from Contentful (newest first); ?audience=schedulers|directors|operators", { auth: "none", query: ["audience"] }],
   ["get", "/public/blog/{slug}", "Other", "One blog post with its rich-text body", { auth: "none" }],
-  ["post", "/marketing/turnover-roi/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
-  ["post", "/marketing/cost-leak/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
-  ["post", "/marketing/call-out-cost/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
-  ["post", "/marketing/overtime-cost/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
-  ["post", "/marketing/payroll-accuracy/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
-  ["post", "/marketing/time-clock-accuracy/email-summary", "Marketing", "Email a calculator summary", { auth: "none" }],
+  ["post", "/marketing/savings", "Marketing", "Save a savings snapshot (agency and overtime spend) for a shareable link; with an email it's an HQ lead and the snapshot is emailed", { auth: "none", body: { inputs: { locations: 1, people: 60, hourlyPay: 18, overtimePercent: 8, agencyHoursPerWeek: 120 }, company: "Sunrise Care", email: "maria@example.com", newsletter: false } }],
+  ["get", "/marketing/savings/{code}", "Marketing", "Open a shared savings snapshot (counts an open unless ?preview=1)", { auth: "none" }],
   ["post", "/marketing/lead", "Marketing", "Save an email from a calculator, the blog or newsletter form (HQ + Klaviyo; joins the newsletter list only with newsletter: true)", { auth: "none", body: { email: "maria@example.com", source: "hours-per-resident-day", company: "Sunrise Care", summary: "3.4 hours per resident day", newsletter: true, utm: { utm_source: "linkedin" } } }],
 
   // ── HQ (WiserShifts' own team; separate HQ accounts and sign-in, Bearer HQ token) ──

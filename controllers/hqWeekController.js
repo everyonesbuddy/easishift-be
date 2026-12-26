@@ -282,6 +282,7 @@ async function view(doc, ctx) {
         _id: String(p._id),
         title: p.title,
         seedKey: p.seedKey || null,
+        motion: p.motion || "",
         channel: p.channel,
         audience: p.audience,
         weeklyTarget: p.weeklyTarget,
@@ -314,12 +315,16 @@ async function view(doc, ctx) {
   };
 }
 
-/** Savings snapshots opened in the last two weeks: call within a day. Never fails the page. */
+/**
+ * Hot right now, call within a day: savings snapshots opened in the last two
+ * weeks, and new calculator leads (a snapshot someone saved with their email).
+ * Never fails the page.
+ */
 async function snapshotsOpened(ctx) {
   try {
     const since = new Date(ctx.now - 14 * 86400000);
-    const docs = await SavingsSnapshot.find({ views: { $gt: 0 }, lastViewedAt: { $gte: since } })
-      .sort({ lastViewedAt: -1 })
+    const docs = await SavingsSnapshot.find({ $or: [{ views: { $gt: 0 }, lastViewedAt: { $gte: since } }, { email: { $nin: ["", null] }, createdAt: { $gte: since } }] })
+      .sort({ updatedAt: -1 })
       .limit(30)
       .select("code company email views lastViewedAt createdAt inputs")
       .lean();

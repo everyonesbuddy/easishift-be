@@ -1,12 +1,14 @@
 const mongoose = require("mongoose");
 const HqFacility = require("../models/hqFacilityModel");
 const Tenant = require("../models/tenantModel");
-const User = require("../models/userModel");
 const CalloutOffer = require("../models/calloutOfferModel");
 const PickupRequest = require("../models/pickupRequestModel");
 const ShiftSwap = require("../models/shiftSwapModel");
 const Coverage = require("../models/coverageModel");
 const LaborSettings = require("../models/laborSettingsModel");
+const ScheduleWeek = require("../models/scheduleWeekModel");
+const TimeOff = require("../models/timeOffModel");
+const { loadTeamCounts } = require("../utils/hq/teamActivity");
 const { loadLaborTrends } = require("./laborController");
 const { buildGrowthReport } = require("../utils/hq/growthReport");
 
@@ -14,9 +16,10 @@ const { norm } = require("../utils/hq/groups"); // the same matching This week u
 
 /**
  * GET /hq/groups/:id/growth-report?weeks=8
- * The group's buildings that use WiserShifts, in their own numbers (last N
- * weeks), and the rest of the group's buildings: the report to grow inside
- * a group. Aggregates only; no staff names.
+ * The group's buildings that use WiserShifts, in their own numbers: since
+ * they started (first month vs now) and the last N weeks. Plus the rest of
+ * the group's buildings: the report to grow inside a group. Totals only; no
+ * staff names.
  */
 exports.groupReport = async (req, res, next) => {
   try {
@@ -35,18 +38,22 @@ exports.groupReport = async (req, res, next) => {
     const using = [];
     for (const facility of buildings.filter((f) => f.tenantId)) {
       const tenantId = facility.tenantId;
-      const [tenant, trends, callouts, pickups, swaps, staffCount, settings] = await Promise.all([
-        Tenant.findById(tenantId).select("name createdAt").lean(),
-        loadLaborTrends({ tenantId, weeks, includeCosts: false, now }).catch(() => []),
+      const tenant = await Tenant.findById(tenantId).select("name createdAt").lean();
+      // Every week since they started (up to a year), so "first month vs now" is real.
+      const live = tenant?.createdAt ? Math.ceil((now - new Date(tenant.createdAt)) / (7 * 86400000)) + 1 : weeks;
+      const [trends, scheduleWeeks, team, timeOff, callouts, pickups, swaps, settings] = await Promise.all([
+        loadLaborTrends({ tenantId, weeks: Math.min(52, Math.max(weeks, live)), includeCosts: false, now }).catch(() => []),
+        ScheduleWeek.find({ tenantId, weekStart: { $gte: from } }).select("weekStart status publishedAt").lean(),
+        loadTeamCounts([tenantId], now).then((m) => m.get(String(tenantId)) || null),
+        TimeOff.find({ tenantId, reviewedAt: { $gte: from } }).select("status reviewedAt").lean(),
         CalloutOffer.find({ tenantId, createdAt: { $gte: from } }).select("coverageId status createdAt filledAt expiresAt").lean(),
         PickupRequest.find({ tenantId, status: "approved", updatedAt: { $gte: from } }).select("coverageId status reviewedAt updatedAt createdAt").lean(),
         ShiftSwap.find({ tenantId, status: "accepted", updatedAt: { $gte: from } }).select("status respondedAt updatedAt createdAt").lean(),
-        User.countDocuments({ tenantId, loginEnabled: false, status: "active" }),
         LaborSettings.findOne({ tenantId }).select("payRates").lean(),
       ]);
       const covIds = [...callouts, ...pickups].map((x) => x.coverageId).filter(Boolean);
       const coverage = covIds.length ? await Coverage.find({ _id: { $in: covIds } }).select("role startTime endTime").lean() : [];
-      using.push({ facility, tenant, weeks: trends, callouts, pickups, swaps, staffCount, settings, coverageById: new Map(coverage.map((c) => [String(c._id), c])), from });
+      using.push({ facility, tenant, weeks: trends, scheduleWeeks, team, timeOff, callouts, pickups, swaps, settings, coverageById: new Map(coverage.map((c) => [String(c._id), c])) });
     }
 
     res.json(buildGrowthReport({ group, buildings, using, weeks, now }));

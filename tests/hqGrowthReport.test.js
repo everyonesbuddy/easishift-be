@@ -6,98 +6,97 @@ const { buildGrowthReport, buildingNumbers } = require("../utils/hq/growthReport
 const id = () => new mongoose.Types.ObjectId();
 const now = new Date("2027-01-10T12:00:00Z");
 const ago = (d, h = 0) => new Date(now.getTime() - d * 86400000 + h * 3600000);
-const cov = (role, hours) => ({ _id: id(), role, startTime: ago(3), endTime: new Date(ago(3).getTime() + hours * 3600000) });
 
-function sample() {
-  const silver = { _id: id(), name: "Silver Comet", city: "Powder Springs", state: "GA", tenantId: id() };
-  const cna = cov("cna", 8);
-  const nurse = cov("lpn", 12);
-  const pick = cov("cna", 8);
-  const coverageById = new Map([cna, nurse, pick].map((c) => [String(c._id), c]));
-  const callouts = [
-    { coverageId: cna._id, status: "filled", createdAt: ago(5), filledAt: ago(5, 0.25), expiresAt: ago(4) }, // 15 minutes
-    { coverageId: nurse._id, status: "filled", createdAt: ago(9), filledAt: ago(9, 0.75), expiresAt: ago(8) }, // 45 minutes
-    { coverageId: cna._id, status: "expired", createdAt: ago(12), expiresAt: ago(11) },
-    { coverageId: cna._id, status: "filled", createdAt: ago(80), filledAt: ago(80, 1), expiresAt: ago(79) }, // before the period
-  ];
-  const weeks = [
-    { weekStart: "w1", overtimeHours: 30, callOuts: 4 },
-    { weekStart: "w2", overtimeHours: 26, callOuts: 3 },
-    { weekStart: "w3", overtimeHours: 18, callOuts: 5 },
-    { weekStart: "w4", overtimeHours: 14, callOuts: 2 },
-    { weekStart: "w5", overtimeHours: 99, callOuts: 9, inProgress: true }, // not over: not counted
-  ];
+// A building like Silver Comet: 30 weeks on WiserShifts, scheduling every week, no call-outs sent through it.
+function silverComet() {
+  const facility = { _id: id(), name: "Silver Comet", city: "Powder Springs", state: "GA", tenantId: id() };
+  const weeks = Array.from({ length: 30 }, (_, i) => ({
+    weekStart: `w${i}`,
+    staffedHours: 2000 + i * 5,
+    neededHours: 2150,
+    overtimeHours: i < 4 ? 69 : i >= 26 ? 49 : 60,
+    callOuts: i < 4 ? 9 : i >= 26 ? 6 : 7,
+    noShows: i < 4 ? 2 : i >= 26 ? 1 : 1,
+  }));
+  weeks.push({ weekStart: "now", staffedHours: 900, neededHours: 2150, overtimeHours: 10, inProgress: true });
+  const scheduleWeeks = [8, 15, 22, 29, 36, 43, 50].map((d) => ({ weekStart: ago(d - 7), status: "published", publishedAt: ago(d) })); // 7 days ahead
   return {
-    silver,
-    using: {
-      facility: silver,
-      tenant: { createdAt: ago(70) },
-      weeks,
-      callouts,
-      pickups: [{ coverageId: pick._id, status: "approved", reviewedAt: ago(2) }],
-      swaps: [{ status: "accepted", respondedAt: ago(6) }],
-      coverageById,
-      staffCount: 48,
-      settings: { payRates: [{ role: "cna", hourlyRate: 17 }, { role: "lpn", hourlyRate: 27 }] },
-      from: ago(56),
-    },
+    facility,
+    tenant: { createdAt: ago(212) },
+    weeks,
+    scheduleWeeks,
+    team: { people: 92, seen7: 61, neverSeen: 12 },
+    timeOff: [{ status: "approved", reviewedAt: ago(3) }, { status: "denied", reviewedAt: ago(9) }, { status: "pending" }],
+    swaps: [{ status: "accepted", respondedAt: ago(4) }],
+    callouts: [],
+    pickups: [],
+    settings: null,
   };
 }
 
-test("one building's numbers come only from what the workspace recorded", () => {
-  const { using } = sample();
-  const b = buildingNumbers({ ...using, now });
-  assert.equal(b.weeksLive, 10);
-  assert.equal(b.offers.sent, 3); // the old one is outside the 8 weeks
-  assert.equal(b.offers.filled, 2);
-  assert.equal(b.offers.unfilled, 1);
-  assert.equal(b.offers.medianMinutes, 30);
-  assert.equal(b.pickups, 1);
-  assert.equal(b.swaps, 1);
-  assert.equal(b.ownTeamShifts, 3);
-  assert.equal(b.ownTeamHours, 28); // 8 + 12 + 8
-  assert.deepEqual(b.byRole.map((r) => [r.role, r.shifts]), [["CNA", 2], ["LPN", 1]]);
-  assert.equal(b.callOuts, 14); // finished weeks only
-  assert.deepEqual(b.overtime, { firstWeeks: 2, firstAvg: 28, lastWeeks: 2, lastAvg: 16 });
-  // Agency at about 2× their average pay ($22), minus what their own staff were paid: 28 h × $22.
-  assert.equal(b.estimate.pay, 22);
-  assert.equal(b.estimate.agencyAvoided, 616);
-  assert.equal(b.estimate.payFromWorkspace, true);
+test("since they started: first month vs now, from the weeks that had a schedule", () => {
+  const b = buildingNumbers({ ...silverComet(), period: 8, now });
+  assert.equal(b.weeksLive, 30);
+  assert.equal(b.weeksWithSchedule, 30); // the week in progress doesn't count
+  assert.deepEqual(b.since.overtime, { first: 69, last: 49 });
+  assert.deepEqual(b.since.callOuts, { first: 9, last: 6 });
+  assert.ok(b.since.coverage.last > b.since.coverage.first);
+  assert.equal(b.scheduling.leadDays, 7);
+  assert.equal(b.scheduling.weeksPublished, 7);
+  assert.deepEqual(b.team, { people: 92, seenThisWeek: 61, neverOpened: 12 });
+  assert.deepEqual(b.handled, { timeOff: 2, swaps: 1 });
+  assert.equal(b.openShifts.ownTeamShifts, 0);
+  // 20 fewer overtime hours a week × $18 (no rates set) × the 0.5 premium × 52 weeks.
+  assert.equal(b.estimate.overtimePremiumYear, 9360);
+  assert.equal(b.estimate.payFromWorkspace, false);
 });
 
-test("the report: talking points, the rest of the group, a projection, and honest notes", () => {
-  const { silver, using } = sample();
-  const g = { _id: id(), name: "Cavalier Senior Living" };
+test("the report says what they do, leaves out what they don't, and notes the next wins for us", () => {
+  const sc = silverComet();
   const others = [
-    { _id: id(), name: "Riverchase", city: "Hoover", state: "AL", stage: "calling", nextStep: "Call the DON" },
-    { _id: id(), name: "Cavalier · Facility 3", placeholder: true },
+    { _id: id(), name: "Gardens of Clanton", city: "Clanton", state: "AL" },
+    { _id: id(), name: "Limestone Lodge", city: "Athens", state: "AL", stage: "calling", nextStep: "Call the DON" },
   ];
-  const r = buildGrowthReport({ group: g, buildings: [silver, ...others], using: [using], weeks: 8, now });
-  assert.equal(r.group.name, "Cavalier Senior Living");
-  assert.equal(r.using.length, 1);
+  const r = buildGrowthReport({ group: { _id: id(), name: "Cavalier Senior Living" }, buildings: [sc.facility, ...others], using: [sc], weeks: 8, now });
+  const b = r.using[0];
+  const text = b.points.join(" ");
+  assert.match(text, /Overtime at Silver Comet went from about 69 hours a week in their first month on WiserShifts to 49 now/);
+  assert.match(text, /\$9,400 a year in overtime premium alone \(an estimate/);
+  assert.match(text, /Call-outs and no-shows went from about 11 a week to 7/);
+  assert.match(text, /Schedules go out about 7 days before/);
+  assert.match(text, /61 of their 92 staff opened WiserShifts this week/);
+  assert.match(text, /2 time-off requests and 1 shift swaps were handled in the app/);
+  assert.doesNotMatch(text, /picked up 0|NaN|undefined/);
+  assert.ok(b.nextWins.some((w) => /isn't sending call-outs/.test(w)));
+  assert.ok(b.nextWins.some((w) => /No pay rates/.test(w)));
   assert.equal(r.rest.length, 2);
-  assert.equal(r.rest[1].placeholder, true);
-  const points = r.using[0].points.join(" ");
-  assert.match(points, /own staff picked up 3 open shifts \(28 hours\)/);
-  assert.match(points, /median of 30 minutes \(2 of 3/);
-  assert.match(points, /Overtime went from about 28 hours a week to 16/);
-  assert.match(points, /an estimate/);
-  assert.ok(!/undefined|NaN/.test(points));
-  assert.equal(r.projection.buildings, 2);
-  assert.equal(r.projection.perBuildingYear, Math.round(616 * (52 / 8)));
-  assert.deepEqual(r.notes, []);
+  assert.deepEqual(r.projection, { perBuildingYear: 9360, buildings: 2, groupYear: 18720 });
 });
 
-test("thin data says so instead of guessing", () => {
-  const { silver, using } = sample();
-  const thin = { ...using, callouts: [], pickups: [], swaps: [], weeks: using.weeks.slice(0, 2), settings: null };
-  const r = buildGrowthReport({ group: { _id: id(), name: "G" }, buildings: [silver], using: [thin], weeks: 8, now });
-  const b = r.using[0];
-  assert.equal(b.ownTeamShifts, 0);
-  assert.equal(b.offers.medianMinutes, null);
-  assert.equal(b.overtime, null);
-  assert.deepEqual(b.points, []);
+test("open shifts their own staff took show up when there are any", () => {
+  const sc = silverComet();
+  const c = { _id: id(), role: "cna", startTime: ago(3), endTime: new Date(ago(3).getTime() + 8 * 3600000) };
+  const b = buildingNumbers({
+    ...sc,
+    callouts: [{ coverageId: c._id, status: "filled", createdAt: ago(3), filledAt: ago(3, 0.5) }],
+    pickups: [{ coverageId: c._id, status: "approved", reviewedAt: ago(2) }],
+    coverageById: new Map([[String(c._id), c]]),
+    settings: { payRates: [{ hourlyRate: 20 }] },
+    period: 8,
+    now,
+  });
+  assert.equal(b.openShifts.ownTeamShifts, 2);
+  assert.equal(b.openShifts.ownTeamHours, 16);
+  assert.equal(b.openShifts.medianMinutes, 30);
+  assert.deepEqual(b.openShifts.byRole.map((r) => r.role), ["CNA"]);
+  assert.equal(b.estimate.pay, 20);
+});
+
+test("too new for a comparison: no first-month numbers, and it says so", () => {
+  const sc = silverComet();
+  const r = buildGrowthReport({ group: { _id: id(), name: "G" }, buildings: [sc.facility], using: [{ ...sc, weeks: sc.weeks.slice(0, 5) }], now });
+  assert.equal(r.using[0].since, null);
+  assert.equal(r.using[0].estimate.overtimePremiumYear, 0);
   assert.equal(r.projection, null);
-  assert.ok(r.notes.some((n) => /hasn't sent call-outs/.test(n)));
-  assert.ok(r.notes.some((n) => /under 4 full weeks/.test(n)));
+  assert.ok(r.using[0].nextWins.some((w) => /under 8 weeks/.test(w)));
 });

@@ -17,6 +17,15 @@ test("focused playbook: three motions; calls, warm emails, LinkedIn, Klaviyo, th
   for (let i = 1; i < sorted.length; i++) assert.ok(rank[sorted[i].motion] >= rank[sorted[i - 1].motion], sorted[i].seedKey);
   assert.deepEqual(focus.MOTIONS.map((m) => m.key), ["outbound", "inbound", "customers"]);
   assert.equal(focus.FUNNEL[0], "Reached");
+  // Every play also sits in one of each: free/paid, cold/warm, new/existing.
+  for (const p of focus.PLAYS) {
+    assert.ok(["free", "paid"].includes(p.cost), p.seedKey);
+    assert.ok(["cold", "warm"].includes(p.warmth), p.seedKey);
+    assert.ok(["new", "existing"].includes(p.reaches), p.seedKey);
+  }
+  const paidCold = focus.PLAYS.filter((p) => p.cost === "paid" && p.warmth === "cold").map((p) => p.seedKey);
+  assert.deepEqual(paidCold, ["ads-new-customers"]); // the only cold paid play, and it starts off
+  assert.deepEqual(focus.LENSES.map((l) => l.key), ["cost", "warmth", "reaches"]);
   assert.equal(focus.FUNNEL.at(-1), "Paying");
   const byKey = Object.fromEntries(focus.PLAYS.map((p) => [p.seedKey, p]));
   // Running now: brand and retargeting. Ready, not running: new customers.

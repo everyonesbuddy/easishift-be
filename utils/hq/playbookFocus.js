@@ -1,6 +1,7 @@
 /**
- * The playbook (version 37): one message, three motions, a few plays that
- * make money.
+ * The playbook (version 38): one message, three motions, a few plays that
+ * make money. Every play is also tagged free or paid, cold or warm, and new
+ * prospects or existing customers: one play sits in several categories.
  *
  * Motions (the standard B2B split: outbound, inbound, customers):
  *  - outbound: we reach out. Calls, then warm follow-up emails after a call.
@@ -30,6 +31,9 @@ const PLAYS = [
   {
     seedKey: "calls-group-leaders",
     motion: "outbound",
+    cost: "free",
+    warmth: "cold",
+    reaches: "new",
     order: 0,
     title: "Calls: group leaders (COO, VP ops, regional, owner)",
     channel: "calls",
@@ -63,6 +67,9 @@ const PLAYS = [
   {
     seedKey: "calls-front-desk",
     motion: "outbound",
+    cost: "free",
+    warmth: "cold",
+    reaches: "new",
     order: 1,
     title: "Calls: buildings (front desk → department head → executive director)",
     channel: "calls",
@@ -93,6 +100,9 @@ const PLAYS = [
   {
     seedKey: "email-recaps",
     motion: "outbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
     order: 2,
     title: "Warm emails: their savings snapshot after each call, then day 3, 7 and 14",
     channel: "email",
@@ -120,6 +130,9 @@ const PLAYS = [
   {
     seedKey: "newsletter",
     motion: "inbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
     order: 4,
     title: "Klaviyo: follow up inbound leads, and one email a month to the list",
     channel: "newsletter",
@@ -149,6 +162,9 @@ const PLAYS = [
   {
     seedKey: "customer-checkins",
     motion: "customers",
+    cost: "free",
+    warmth: "warm",
+    reaches: "existing",
     order: 8,
     title: "Customers: check-ins by stage, and their numbers",
     channel: "calls",
@@ -171,6 +187,9 @@ const PLAYS = [
   {
     seedKey: "calls-champion-referrals",
     motion: "customers",
+    cost: "free",
+    warmth: "warm",
+    reaches: "existing",
     order: 9,
     title: "Customers: ask for the sister buildings and referrals",
     channel: "calls",
@@ -196,6 +215,9 @@ const PLAYS = [
   {
     seedKey: "linkedin-rotation",
     motion: "inbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
     order: 3,
     title: "LinkedIn: one post a week",
     channel: "linkedin",
@@ -223,6 +245,9 @@ const PLAYS = [
   {
     seedKey: "ads-brand",
     motion: "inbound",
+    cost: "paid",
+    warmth: "warm",
+    reaches: "new",
     order: 5,
     title: "Google Ads · brand: people searching our name",
     channel: "search",
@@ -247,6 +272,9 @@ const PLAYS = [
   {
     seedKey: "ads-retargeting",
     motion: "inbound",
+    cost: "paid",
+    warmth: "warm",
+    reaches: "new",
     order: 6,
     title: "Google Ads · retargeting: people who visited the site",
     channel: "search",
@@ -272,6 +300,9 @@ const PLAYS = [
   {
     seedKey: "ads-new-customers",
     motion: "inbound",
+    cost: "paid",
+    warmth: "cold",
+    reaches: "new",
     order: 7,
     title: "Google Ads · new customers: searches about agency and overtime costs",
     channel: "search",
@@ -326,7 +357,7 @@ function checkTitle(play, weekStart) {
   return play.title;
 }
 
-const OVERVIEW = `${LINE} One message everywhere, three motions feeding one funnel. Outbound: we call groups of 3 to 20 communities first, then buildings in groups, police one day a week. Inbound: LinkedIn, Google Ads and the website bring people to the calculator. Customers: keep them, then grow inside their group. Every motion ends in the same next step: their savings snapshot at ${SAVINGS}. When a snapshot is opened or a new lead comes in, call within a day.`;
+const OVERVIEW = `${LINE} One message everywhere, three motions feeding one funnel. We start the conversation (outbound): calls to groups of 3 to 20 communities first, then buildings in groups, police one day a week, and warm emails after each call. They raise their hand (inbound): LinkedIn, Google Ads and the website bring people to the calculator, and Klaviyo follows up. Keep and grow customers: check-ins, then the rest of their group. Every motion ends in the same next step: their savings snapshot at ${SAVINGS}. When a snapshot is opened or a new lead comes in, call within a day.`;
 
 const MESSAGE = {
   line: LINE,
@@ -341,22 +372,32 @@ const MESSAGE = {
 const MOTIONS = [
   {
     key: "outbound",
-    name: "Outbound: we reach out",
+    name: "We start the conversation",
+    jargon: "outbound",
     flow: ["Call (group leaders, then buildings)", "Talk: the money question", "Their snapshot the same day", "Warm emails on day 3, 7, 14", "Demo or free check"],
     why: "Our number one channel. Free, and it works now.",
   },
   {
     key: "inbound",
-    name: "Inbound: they come to us",
+    name: "They raise their hand",
+    jargon: "inbound",
     flow: ["LinkedIn post, Google Ads, a search", "The website and calculator", "Snapshot emailed to them", "Klaviyo follow-ups", "We call within a day"],
     why: "Slower to build, but it compounds. Every lead gets a call.",
   },
   {
     key: "customers",
-    name: "Customers: keep and grow",
+    name: "Keep and grow customers",
+    jargon: "customer success and expansion",
     flow: ["Set up and check-ins", "Their before-and-after numbers", "Sister buildings in their group", "Referrals", "Warm intros back to outbound"],
     why: "The cheapest money: one building in a group is the door to the rest.",
   },
+];
+
+// The other ways to sort a play (each play has one of each).
+const LENSES = [
+  { key: "cost", name: "Free or paid", values: [{ key: "free", name: "Free" }, { key: "paid", name: "Paid" }] },
+  { key: "warmth", name: "Cold or warm", values: [{ key: "cold", name: "Cold", what: "They don't know us yet" }, { key: "warm", name: "Warm", what: "They know us: we talked, they visited, or they follow us" }] },
+  { key: "reaches", name: "New or existing", values: [{ key: "new", name: "New prospects" }, { key: "existing", name: "Existing customers" }] },
 ];
 
 // The funnel every play feeds, in the order a prospect moves.
@@ -381,4 +422,4 @@ const WEEK_PLAN = [
 ];
 const NOTE = "Calls every weekday. Snapshot links out the same day. Opened snapshots get a call within a day.";
 
-module.exports = { PLAYS, KEEP, WAYS, wayFor, checkTitle, OVERVIEW, MESSAGE, CHANNELS, MOTIONS, FUNNEL, LINE, FOUNDERS, WEEK_PLAN, NOTE };
+module.exports = { PLAYS, KEEP, WAYS, wayFor, checkTitle, OVERVIEW, MESSAGE, CHANNELS, MOTIONS, LENSES, FUNNEL, LINE, FOUNDERS, WEEK_PLAN, NOTE };

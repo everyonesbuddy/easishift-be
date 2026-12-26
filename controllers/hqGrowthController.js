@@ -11,6 +11,10 @@ const TimeOff = require("../models/timeOffModel");
 const { loadTeamCounts } = require("../utils/hq/teamActivity");
 const { loadLaborTrends } = require("./laborController");
 const { buildGrowthReport } = require("../utils/hq/growthReport");
+const { buildDepartments } = require("../utils/hq/departments");
+const User = require("../models/userModel");
+const StaffLink = require("../models/staffLinkModel");
+const Schedule = require("../models/scheduleModel");
 
 const { norm } = require("../utils/hq/groups"); // the same matching This week uses
 
@@ -51,9 +55,16 @@ exports.groupReport = async (req, res, next) => {
         ShiftSwap.find({ tenantId, status: "accepted", updatedAt: { $gte: from } }).select("status respondedAt updatedAt createdAt").lean(),
         LaborSettings.findOne({ tenantId }).select("payRates").lean(),
       ]);
+      // Departments: who's on the schedule in WiserShifts, and who's loaded but not yet.
+      const [staff, links, periodShifts] = await Promise.all([
+        User.find({ tenantId, loginEnabled: false, status: "active" }).select("roles phoneE164 lastSeenAt").lean(),
+        StaffLink.find({ tenantId, revokedAt: null }).select("staffId lastUsedAt").lean(),
+        Schedule.find({ tenantId, startTime: { $gte: from, $lt: now } }).select("staffId role startTime endTime status").lean(),
+      ]);
+      const departments = buildDepartments({ staff, schedules: periodShifts, linkSeen: new Map(links.map((l) => [String(l.staffId), l.lastUsedAt])), period: weeks, now });
       const covIds = [...callouts, ...pickups].map((x) => x.coverageId).filter(Boolean);
       const coverage = covIds.length ? await Coverage.find({ _id: { $in: covIds } }).select("role startTime endTime").lean() : [];
-      using.push({ facility, tenant, weeks: trends, scheduleWeeks, team, timeOff, callouts, pickups, swaps, settings, coverageById: new Map(coverage.map((c) => [String(c._id), c])) });
+      using.push({ facility, tenant, weeks: trends, scheduleWeeks, team, departments, timeOff, callouts, pickups, swaps, settings, coverageById: new Map(coverage.map((c) => [String(c._id), c])) });
     }
 
     res.json(buildGrowthReport({ group, buildings, using, weeks, now }));

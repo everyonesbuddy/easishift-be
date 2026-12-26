@@ -31,6 +31,12 @@ function silverComet() {
     callouts: [],
     pickups: [],
     settings: null,
+    departments: [
+      { name: "Dining and culinary", roles: ["Server", "COOK", "CHEF"], people: 34, onWiserShifts: true, hoursPerWeek: 900, seenThisWeek: 14, neverOpened: 6, cantText: 2 },
+      { name: "Resident experience and front desk", roles: ["Concierge"], people: 12, onWiserShifts: true, hoursPerWeek: 300, seenThisWeek: 1, neverOpened: 8, cantText: 0 },
+      { name: "Care and nursing", roles: ["Resident Aide", "Care Partner", "Med Tech"], people: 45, onWiserShifts: false, hoursPerWeek: 0, seenThisWeek: 0, neverOpened: 45, cantText: 40 },
+      { name: "Management and admin", roles: ["Scheduler"], people: 1, onWiserShifts: false, hoursPerWeek: 0, seenThisWeek: 0, neverOpened: 1, cantText: 0 },
+    ],
   };
 }
 
@@ -64,7 +70,12 @@ test("the report says what they do, leaves out what they don't, and notes the ne
   assert.match(text, /\$9,400 a year in overtime premium alone \(an estimate/);
   assert.match(text, /Call-outs and no-shows went from about 11 a week to 7/);
   assert.match(text, /Schedules go out about 7 days before/);
-  assert.match(text, /61 of their 92 staff opened WiserShifts this week/);
+  assert.match(text, /At Silver Comet, the dining and resident experience teams run their schedules in WiserShifts \(46 staff\)/);
+  assert.match(text, /15 of the 46 staff in those departments opened WiserShifts this week/);
+  assert.ok(b.nextWins.some((w) => /^Care and nursing \(45 people: Resident Aide, Care Partner, Med Tech\) are loaded but not scheduled.*biggest win.*add numbers first/.test(w)));
+  assert.ok(!b.nextWins.some((w) => /Management and admin/.test(w)));
+  assert.ok(b.nextWins.some((w) => /2 staff in the departments using it can't get texts/.test(w)));
+  assert.ok(b.nextWins.some((w) => /14 staff in the departments using it have never opened/.test(w)));
   assert.match(text, /2 time-off requests and 1 shift swaps were handled in the app/);
   assert.doesNotMatch(text, /picked up 0|NaN|undefined/);
   assert.ok(b.nextWins.some((w) => /isn't sending call-outs/.test(w)));

@@ -7,6 +7,9 @@
  *  - since they started: their first full month on WiserShifts against the
  *    last month (overtime, coverage, call-outs and no-shows a week)
  *  - scheduling: hours scheduled a week, weeks published and how far ahead
+ *  - departments: which run their schedule in WiserShifts and which are
+ *    loaded but not yet (culinary and resident experience on it, care not
+ *    yet, say), with hours, who opened it and who can get texts in each
  *  - their team: how many staff, how many opened WiserShifts this week
  *  - handled in the app: time-off requests, swaps; open shifts their own
  *    staff took (call-outs refilled, pickups) only when there are any
@@ -56,6 +59,7 @@ function buildingNumbers({
   swaps = [],
   coverageById = new Map(),
   settings = null,
+  departments = [],
   now = new Date(),
 }) {
   const from = new Date(now.getTime() - period * 7 * DAY);
@@ -122,6 +126,8 @@ function buildingNumbers({
     weeksLive: liveDays === null ? null : Math.floor(liveDays / 7),
     weeksWithSchedule: done.length,
     team: team ? { people: team.people, seenThisWeek: team.seen7, neverOpened: team.neverSeen } : null,
+    departments,
+    departmentsOn: summarizeOn(departments),
     since,
     scheduling,
     handled: { timeOff: timeOffHandled, swaps: swapsDone },
@@ -138,17 +144,46 @@ function buildingNumbers({
   };
 }
 
+// Management isn't a department to roll out to.
+const ROLLOUT = (d) => d.name !== "Management and admin" && d.name !== "No role set";
+
+/** The departments that schedule in WiserShifts, together. */
+function summarizeOn(departments = []) {
+  const on = departments.filter((d) => d.onWiserShifts && ROLLOUT(d));
+  return {
+    names: on.map((d) => d.name),
+    people: on.reduce((s, d) => s + d.people, 0),
+    seenThisWeek: on.reduce((s, d) => s + d.seenThisWeek, 0),
+    hoursPerWeek: on.reduce((s, d) => s + d.hoursPerWeek, 0),
+  };
+}
+
+// Short names for sentences ("the dining and resident experience teams").
+const SHORT = {
+  "Care and nursing": "care",
+  "Dining and culinary": "dining",
+  "Resident experience and front desk": "resident experience",
+  "Housekeeping and laundry": "housekeeping",
+  "Maintenance and transport": "maintenance",
+  Security: "security",
+};
+const shortName = (n) => SHORT[n] || n.toLowerCase();
+const listNames = (names) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
 /** Sentences for the call or the email, from the numbers that are there (no zeros, no guesses). */
 function talkingPoints(b) {
   const out = [];
   const s = b.since;
+  const on = b.departmentsOn;
+  if (on?.names.length) out.push(`At ${b.name}, the ${listNames(on.names.map(shortName))} ${on.names.length === 1 ? "team runs its" : "teams run their"} schedules in WiserShifts (${on.people} staff).`);
   if (s && s.overtime.last < s.overtime.first) out.push(`Overtime at ${b.name} went from about ${s.overtime.first} hours a week in their first month on WiserShifts to ${s.overtime.last} now.`);
   if (b.estimate.overtimePremiumYear > 0) out.push(`That's roughly ${usd(b.estimate.overtimePremiumYear)} a year in overtime premium alone (an estimate at $${b.estimate.pay} an hour).`);
   if (s && s.coverage.first !== null && s.coverage.last !== null && s.coverage.last > s.coverage.first) out.push(`Shifts covered went from ${s.coverage.first}% to ${s.coverage.last}% of what they need.`);
   const absences = s ? { first: s.callOuts.first + s.noShows.first, last: s.callOuts.last + s.noShows.last } : null;
   if (absences && absences.last < absences.first) out.push(`Call-outs and no-shows went from about ${round(absences.first, 1)} a week to ${round(absences.last, 1)}.`);
   if (b.scheduling.leadDays !== null && b.scheduling.leadDays >= 3) out.push(`Schedules go out about ${b.scheduling.leadDays} days before the week starts.`);
-  if (b.team?.people && b.team.seenThisWeek) out.push(`${b.team.seenThisWeek} of their ${b.team.people} staff opened WiserShifts this week.`);
+  if (on?.people && on.seenThisWeek) out.push(`${on.seenThisWeek} of the ${on.people} staff in those departments opened WiserShifts this week.`);
+  else if (b.team?.people && b.team.seenThisWeek) out.push(`${b.team.seenThisWeek} of their ${b.team.people} staff opened WiserShifts this week.`);
   if (b.handled.timeOff + b.handled.swaps > 0) {
     const bits = [b.handled.timeOff ? `${b.handled.timeOff} time-off requests` : "", b.handled.swaps ? `${b.handled.swaps} shift swaps` : ""].filter(Boolean).join(" and ");
     out.push(`${bits} were handled in the app, not by phone or paper.`);
@@ -163,7 +198,17 @@ function nextWins(b) {
   const out = [];
   if (b.openShifts.sent === 0) out.push(`${b.name} isn't sending call-outs through WiserShifts. Showing them the call-out texts (open shifts to their own staff first) is the fastest way to cut agency use, and it gives this report its strongest numbers.`);
   if (!b.estimate.payFromWorkspace) out.push(`No pay rates are set at ${b.name}, so dollar figures use $${DEFAULT_PAY} an hour. Setting them makes the numbers theirs.`);
-  if (b.team?.people && b.team.neverOpened > b.team.people * 0.25) out.push(`${b.team.neverOpened} of ${b.team.people} staff have never opened WiserShifts. More staff on it means more shifts filled by their own people.`);
+  // Departments loaded but not scheduled yet: the next rollout inside the building.
+  for (const d of (b.departments || []).filter((x) => !x.onWiserShifts && ROLLOUT(x) && x.people >= 3)) {
+    const care = d.name === "Care and nursing";
+    out.push(`${d.name} (${d.people} people: ${d.roles.slice(0, 3).join(", ")}) ${d.people === 1 ? "is" : "are"} loaded but not scheduled in WiserShifts yet.${care ? " That's usually where agency and overtime are, so it's the biggest win." : ""}${d.cantText >= d.people / 2 ? ` Most have no mobile number, so add numbers first.` : ""}`);
+  }
+  // In the departments using it: people who can't get texts or never opened it.
+  const onDepts = (b.departments || []).filter((x) => x.onWiserShifts && ROLLOUT(x));
+  const cant = onDepts.reduce((s, d) => s + d.cantText, 0);
+  const never = onDepts.reduce((s, d) => s + d.neverOpened, 0);
+  if (cant) out.push(`${cant} staff in the departments using it can't get texts (no mobile number). Fix those so call-outs and schedules reach them.`);
+  if (never) out.push(`${never} staff in the departments using it have never opened their schedule link. Ask the scheduler to show them at shift change.`);
   if (!b.since) out.push(`${b.name} has under 8 weeks with a schedule, so there's no first-month comparison yet.`);
   return out;
 }

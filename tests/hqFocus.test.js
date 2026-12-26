@@ -8,9 +8,25 @@ const { matchSnapshots } = require("../utils/hq/snapshots");
 const id = () => new mongoose.Types.ObjectId();
 const DAY = 86400000;
 
-test("focused playbook: calls, snapshot email, referrals, LinkedIn, and three Google Ads plays", () => {
-  const keys = focus.PLAYS.map((p) => p.seedKey);
-  assert.deepEqual(keys, ["calls-group-leaders", "calls-front-desk", "email-recaps", "calls-champion-referrals", "linkedin-rotation", "ads-brand", "ads-retargeting", "ads-new-customers"]);
+test("focused playbook: three motions; calls, warm emails, LinkedIn, Klaviyo, three Google Ads campaigns, customers", () => {
+  const keys = [...focus.PLAYS].sort((a, b) => a.order - b.order).map((p) => p.seedKey);
+  assert.deepEqual(keys, ["calls-group-leaders", "calls-front-desk", "email-recaps", "linkedin-rotation", "newsletter", "ads-brand", "ads-retargeting", "ads-new-customers", "customer-checkins", "calls-champion-referrals"]);
+  // Every play belongs to a motion, and the motions read in order: outbound, inbound, customers.
+  const rank = { outbound: 0, inbound: 1, customers: 2 };
+  const sorted = [...focus.PLAYS].sort((a, b) => a.order - b.order);
+  for (let i = 1; i < sorted.length; i++) assert.ok(rank[sorted[i].motion] >= rank[sorted[i - 1].motion], sorted[i].seedKey);
+  assert.deepEqual(focus.MOTIONS.map((m) => m.key), ["outbound", "inbound", "customers"]);
+  assert.equal(focus.FUNNEL[0], "Reached");
+  // Every play also sits in one of each: free/paid, cold/warm, new/existing.
+  for (const p of focus.PLAYS) {
+    assert.ok(["free", "paid"].includes(p.cost), p.seedKey);
+    assert.ok(["cold", "warm"].includes(p.warmth), p.seedKey);
+    assert.ok(["new", "existing"].includes(p.reaches), p.seedKey);
+  }
+  const paidCold = focus.PLAYS.filter((p) => p.cost === "paid" && p.warmth === "cold").map((p) => p.seedKey);
+  assert.deepEqual(paidCold, ["ads-new-customers"]); // the only cold paid play, and it starts off
+  assert.deepEqual(focus.LENSES.map((l) => l.key), ["cost", "warmth", "reaches"]);
+  assert.equal(focus.FUNNEL.at(-1), "Paying");
   const byKey = Object.fromEntries(focus.PLAYS.map((p) => [p.seedKey, p]));
   // Running now: brand and retargeting. Ready, not running: new customers.
   assert.notEqual(byKey["ads-brand"].active, false);
@@ -33,7 +49,11 @@ test("LinkedIn rotates the four ways week by week; Ads checks are named for the 
   const li = focus.PLAYS.find((p) => p.seedKey === "linkedin-rotation");
   assert.match(focus.checkTitle(li, monday), /^Post on LinkedIn: .+ \(week \d of 4\)$/);
   const ads = focus.PLAYS.find((p) => p.seedKey === "ads-brand");
-  assert.equal(focus.checkTitle(ads, monday), "Check Google Ads, your name (brand search): spend, clicks, conversions");
+  assert.equal(focus.checkTitle(ads, monday), "Check Google Ads · brand: spend, clicks, conversions");
+  // Klaviyo: the monthly email in the first week of a month, a check the other weeks.
+  const kl = focus.PLAYS.find((p) => p.seedKey === "newsletter");
+  assert.match(focus.checkTitle(kl, new Date("2027-01-04T12:00:00Z")), /^Send this month's Klaviyo email: /);
+  assert.equal(focus.checkTitle(kl, new Date("2027-01-11T12:00:00Z")), "Check Klaviyo: new leads, flow emails, replies");
 });
 
 test("weekly checks: one to-do a week for a running check play, none when it's off", () => {
@@ -88,6 +108,7 @@ test("opened snapshots are matched by email, then domain, then company name", ()
       { code: "bbbb2222", email: "bob@oakridge.example", views: 1 },
       { code: "cccc3333", company: "Oak Ridge Group, LLC", views: 4 },
       { code: "dddd4444", email: "someone@gmail.com", company: "Nobody We Know", views: 1 },
+      { code: "eeee5555", email: "new@lead.example", views: 0 },
     ],
     { facilities: [oak, elm], contacts: [ann] },
   );
@@ -99,6 +120,8 @@ test("opened snapshots are matched by email, then domain, then company name", ()
   assert.equal(out[2].facilityName, "Oak Manor");
   assert.equal(out[2].opens, 4);
   assert.equal(out[3].facilityId, null);
+  assert.equal(out[0].kind, "opened");
+  assert.equal(out[4].kind, "lead"); // saved with an email on the calculator, not opened yet
 });
 
 test("applying the playbook: kept plays updated in place, the ready Ads play left off, the rest archived", async (t) => {

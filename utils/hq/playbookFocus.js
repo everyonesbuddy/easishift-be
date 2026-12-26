@@ -1,5 +1,14 @@
 /**
- * The playbook (version 36): one message, a few plays that make money.
+ * The playbook (version 38): one message, three motions, a few plays that
+ * make money. Every play is also tagged free or paid, cold or warm, and new
+ * prospects or existing customers: one play sits in several categories.
+ *
+ * Motions (the standard B2B split: outbound, inbound, customers):
+ *  - outbound: we reach out. Calls, then warm follow-up emails after a call.
+ *  - inbound: they come to us. LinkedIn, Google Ads and the website bring
+ *    people to the calculator; Klaviyo follows up; we call within a day.
+ *  - customers: keep them and grow inside their group. Check-ins, sister
+ *    buildings, referrals; their intros go back into outbound.
  *
  * Message: cut agency and overtime spend, happier staff. Every play ends in
  * the same next step: a savings snapshot (wisershifts.com/savings), built
@@ -21,6 +30,10 @@ const OPENER_BUILDING = `Hi {First name}, this is {Your name} with WiserShifts. 
 const PLAYS = [
   {
     seedKey: "calls-group-leaders",
+    motion: "outbound",
+    cost: "free",
+    warmth: "cold",
+    reaches: "new",
     order: 0,
     title: "Calls: group leaders (COO, VP ops, regional, owner)",
     channel: "calls",
@@ -53,6 +66,10 @@ const PLAYS = [
   },
   {
     seedKey: "calls-front-desk",
+    motion: "outbound",
+    cost: "free",
+    warmth: "cold",
+    reaches: "new",
     order: 1,
     title: "Calls: buildings (front desk → department head → executive director)",
     channel: "calls",
@@ -82,8 +99,12 @@ const PLAYS = [
   },
   {
     seedKey: "email-recaps",
+    motion: "outbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
     order: 2,
-    title: "Email: their savings snapshot after each conversation, then day 3, 7 and 14",
+    title: "Warm emails: their savings snapshot after each call, then day 3, 7 and 14",
     channel: "email",
     audience: ["scheduler", "director", "operator"],
     who: "Everyone you talked with on a call (logged as Talked or Booked).",
@@ -107,8 +128,69 @@ const PLAYS = [
     followUps: [3, 7, 14],
   },
   {
+    seedKey: "newsletter",
+    motion: "inbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
+    order: 4,
+    title: "Klaviyo: follow up inbound leads, and one email a month to the list",
+    channel: "newsletter",
+    audience: ["operator", "director", "scheduler"],
+    who: "People who left an email on the calculator, signed up, or said yes on a call to getting our emails. Never bought or scraped lists.",
+    goal: "Inbound leads book a demo or the free check; the list keeps hearing the message once a month.",
+    when: "Flows run on their own. The monthly email goes out the first week of each month; check Klaviyo once a week.",
+    steps: [
+      "Leads reach Klaviyo on their own: everyone who leaves an email on the calculator or the site is added (with their consent choice) by HQ.",
+      "Flow 1, calculator lead (set up once in Klaviyo): day 2 how it works (the 30-second clip), day 5 the proof (customer story), day 10 the offer (free 15-minute check). Stop the flow when they book.",
+      "Monthly email to the list, first week of the month: one way to show the message (HQ says which), one link to wisershifts.com/savings. Short, plain, from Joseph.",
+      "Weekly check: new leads this week (call each within a day; they also show on This week), flow emails sent, replies, unsubscribes.",
+      "People you call get warm emails from your own inbox (the warm email play), not Klaviyo. Klaviyo is for people who came to us.",
+    ],
+    scripts: [
+      { label: "Flow 1 · day 2 · how it works", subject: "What happens when someone calls out", body: "Hi {first_name},\n\nHere's the 30-second version: someone calls out, the open shift is texted to your own staff who are free and won't hit overtime, and the first yes gets it. The agency is the last call, not the first.\n\n[30-second clip]\n\nYour snapshot: {snapshot link}\n\nJoseph" },
+      { label: "Flow 1 · day 5 · the proof", subject: "What changed for {Customer}", body: "Hi {first_name},\n\n[Customer story: their real numbers, a short staff quote.]\n\nSame hours, worked by their own people at regular pay.\n\nJoseph" },
+      { label: "Flow 1 · day 10 · the offer", subject: "15 minutes with your real numbers?", body: "Hi {first_name},\n\nSend me last month's agency invoice and your overtime report, and in 15 minutes I'll show you what could move to your own staff. Free.\n\nPick a time: " + DEMO + "\n\nJoseph" },
+      { label: "Monthly email", subject: "{This month's number or story}", body: "Hi {first_name},\n\n[This month's way: the number, the proof, how it works, or the offer. Three short paragraphs.]\n\n" + LINE + "\n\nSee yours: " + SAVINGS + "\n\nJoseph" },
+    ],
+    weeklyTarget: 1,
+    targetUnit: "check",
+    countsFrom: "none",
+    measure: "Weekly check ticked on This week.",
+    followUps: [],
+  },
+  {
+    seedKey: "customer-checkins",
+    motion: "customers",
+    cost: "free",
+    warmth: "warm",
+    reaches: "existing",
+    order: 8,
+    title: "Customers: check-ins by stage, and their numbers",
+    channel: "calls",
+    audience: ["scheduler", "director", "operator"],
+    who: "Every paying or trial customer.",
+    goal: "They stay, they use it, and we have their before-and-after numbers for the next pitch.",
+    when: "As HQ shows them: on This week under Customers, and on Customer health.",
+    steps: [
+      "HQ lists who's due a check-in (and anyone paying late) on This week.",
+      "On the call: what's working, what's not, and one number (agency shifts or overtime hours, before and after).",
+      "Save the number on their record. With their OK, it becomes the customer story (week 2 of the four ways).",
+      "Happy and part of a group: the sister buildings play is next.",
+    ],
+    scripts: [{ label: "Check-in", body: "Hi {First name}, it's {Your name} from WiserShifts. How have open shifts been the last few weeks? [Listen.] Roughly how many went to an agency or overtime this month compared with before?" }],
+    weeklyTarget: null,
+    countsFrom: "activities",
+    measure: "Check-ins logged on Customer health.",
+    followUps: [],
+  },
+  {
     seedKey: "calls-champion-referrals",
-    order: 3,
+    motion: "customers",
+    cost: "free",
+    warmth: "warm",
+    reaches: "existing",
+    order: 9,
     title: "Customers: ask for the sister buildings and referrals",
     channel: "calls",
     audience: ["scheduler", "director"],
@@ -132,7 +214,11 @@ const PLAYS = [
   },
   {
     seedKey: "linkedin-rotation",
-    order: 4,
+    motion: "inbound",
+    cost: "free",
+    warmth: "warm",
+    reaches: "new",
+    order: 3,
     title: "LinkedIn: one post a week",
     channel: "linkedin",
     audience: ["operator", "director"],
@@ -158,11 +244,15 @@ const PLAYS = [
   },
   {
     seedKey: "ads-brand",
+    motion: "inbound",
+    cost: "paid",
+    warmth: "warm",
+    reaches: "new",
     order: 5,
-    title: "Google Ads: your name (brand search)",
+    title: "Google Ads · brand: people searching our name",
     channel: "search",
     audience: ["operator", "director", "scheduler"],
-    who: "People who heard about WiserShifts (a call, a post, a snapshot) and search the name.",
+    who: "People who already heard of us (a call, a post, a snapshot) and search \"WiserShifts\". Not new demand: it catches the demand calls and posts create, so a competitor's ad doesn't.",
     goal: "They land on the calculator or the demo page, not a competitor's ad.",
     when: "Running now. Check once a week.",
     volume: "About $2 a day of the $5.",
@@ -181,11 +271,15 @@ const PLAYS = [
   },
   {
     seedKey: "ads-retargeting",
+    motion: "inbound",
+    cost: "paid",
+    warmth: "warm",
+    reaches: "new",
     order: 6,
-    title: "Google Ads: retargeting site and calculator visitors",
+    title: "Google Ads · retargeting: people who visited the site",
     channel: "search",
     audience: ["operator", "director", "scheduler"],
-    who: "People who visited the site or the calculator in the last 30 days and didn't book.",
+    who: "People who visited the site or the calculator in the last 30 days and didn't book. They know us, so a reminder brings them back cheaply.",
     goal: "They come back to the calculator or book the free check.",
     when: "Running now. Check once a week.",
     volume: "About $3 a day of the $5.",
@@ -205,11 +299,15 @@ const PLAYS = [
   },
   {
     seedKey: "ads-new-customers",
+    motion: "inbound",
+    cost: "paid",
+    warmth: "cold",
+    reaches: "new",
     order: 7,
-    title: "Google Ads: new customers (searches about agency and overtime costs)",
+    title: "Google Ads · new customers: searches about agency and overtime costs",
     channel: "search",
     audience: ["operator", "director"],
-    who: "People searching for ways to cut agency and overtime costs. Not \"scheduling software\" shoppers: those clicks run $40 to $70.",
+    who: "Strangers searching for ways to cut agency and overtime costs: the only campaign that finds people who've never heard of us. Not \"scheduling software\" shoppers: those clicks run $40 to $70.",
     goal: "A savings snapshot with an email, or a booked free check, for under $300 each.",
     when: "Ready, not running. Turn on when 2 or 3 customers are paying. Test for 6 to 8 weeks.",
     volume: "$15 to $20 a day, Georgia, Alabama, Florida, Tennessee, the Carolinas.",
@@ -250,11 +348,16 @@ function checkTitle(play, weekStart) {
     const w = wayFor(weekStart);
     return `Post on LinkedIn: ${w.name.toLowerCase()} (week ${WAYS.indexOf(w) + 1} of 4)`;
   }
-  if (play.channel === "search") return `Check ${play.title.replace(/^Google Ads: /, "Google Ads, ")}: spend, clicks, conversions`;
+  if (play.channel === "search") return `Check ${play.title.split(":")[0]}: spend, clicks, conversions`;
+  if (play.channel === "newsletter") {
+    // The monthly email goes out in the first week of the month; other weeks are a check.
+    const firstWeek = new Date(weekStart).getDate() <= 7;
+    return firstWeek ? `Send this month's Klaviyo email: ${wayFor(weekStart).name.toLowerCase()}` : "Check Klaviyo: new leads, flow emails, replies";
+  }
   return play.title;
 }
 
-const OVERVIEW = `${LINE} One message everywhere. Groups of 3 to 20 communities first, buildings inside groups next, police one day a week. Every call, email and post ends in the same next step: their savings snapshot at ${SAVINGS}, built with them or for them, sent the same day. When it gets opened, call within a day.`;
+const OVERVIEW = `${LINE} One message everywhere, three motions feeding one funnel. We start the conversation (outbound): calls to groups of 3 to 20 communities first, then buildings in groups, police one day a week, and warm emails after each call. They raise their hand (inbound): LinkedIn, Google Ads and the website bring people to the calculator, and Klaviyo follows up. Keep and grow customers: check-ins, then the rest of their group. Every motion ends in the same next step: their savings snapshot at ${SAVINGS}. When a snapshot is opened or a new lead comes in, call within a day.`;
 
 const MESSAGE = {
   line: LINE,
@@ -265,11 +368,47 @@ const MESSAGE = {
   offer: `The free 15-minute agency and overtime check, or their snapshot at ${SAVINGS}. Demo: ${DEMO}.`,
 };
 
+// The three motions: how a stranger becomes a customer, and a customer brings the next one.
+const MOTIONS = [
+  {
+    key: "outbound",
+    name: "We start the conversation",
+    jargon: "outbound",
+    flow: ["Call (group leaders, then buildings)", "Talk: the money question", "Their snapshot the same day", "Warm emails on day 3, 7, 14", "Demo or free check"],
+    why: "Our number one channel. Free, and it works now.",
+  },
+  {
+    key: "inbound",
+    name: "They raise their hand",
+    jargon: "inbound",
+    flow: ["LinkedIn post, Google Ads, a search", "The website and calculator", "Snapshot emailed to them", "Klaviyo follow-ups", "We call within a day"],
+    why: "Slower to build, but it compounds. Every lead gets a call.",
+  },
+  {
+    key: "customers",
+    name: "Keep and grow customers",
+    jargon: "customer success and expansion",
+    flow: ["Set up and check-ins", "Their before-and-after numbers", "Sister buildings in their group", "Referrals", "Warm intros back to outbound"],
+    why: "The cheapest money: one building in a group is the door to the rest.",
+  },
+];
+
+// The other ways to sort a play (each play has one of each).
+const LENSES = [
+  { key: "cost", name: "Free or paid", values: [{ key: "free", name: "Free" }, { key: "paid", name: "Paid" }] },
+  { key: "warmth", name: "Cold or warm", values: [{ key: "cold", name: "Cold", what: "They don't know us yet" }, { key: "warm", name: "Warm", what: "They know us: we talked, they visited, or they follow us" }] },
+  { key: "reaches", name: "New or existing", values: [{ key: "new", name: "New prospects" }, { key: "existing", name: "Existing customers" }] },
+];
+
+// The funnel every play feeds, in the order a prospect moves.
+const FUNNEL = ["Reached", "Talked", "Snapshot sent", "Demo or free check", "Trial", "Paying"];
+
 const CHANNELS = [
-  { key: "calls", name: "Calls (number one)", why: "Group leaders first, then buildings in groups. The money question, then the snapshot." },
-  { key: "email", name: "Email (follow-up only)", why: "Their snapshot the same day, then day 3, 7 and 14 from your own inbox. No blasts." },
-  { key: "linkedin", name: "LinkedIn", why: "One post a week from your profile, rotating the four ways to show the message." },
-  { key: "search", name: "Google Ads", why: "$5 a day now: your name and retargeting. The new-customer search play is ready for when 2 or 3 customers are paying." },
+  { key: "calls", name: "Calls", why: "Outbound, number one. Group leaders first, then buildings in groups." },
+  { key: "email", name: "Warm emails", why: "Outbound. Only after a call, from your own inbox: their snapshot, then day 3, 7, 14. No cold email." },
+  { key: "linkedin", name: "LinkedIn", why: "Inbound. One post a week from your profile, rotating the four ways." },
+  { key: "newsletter", name: "Klaviyo", why: "Inbound. Automatic follow-ups for calculator leads, and one email a month to the list." },
+  { key: "search", name: "Google Ads", why: "Inbound. Three campaigns: brand and retargeting running ($5 a day), new customers ready for later." },
 ];
 
 // Who does what, day by day (editable on the playbook page).
@@ -283,4 +422,4 @@ const WEEK_PLAN = [
 ];
 const NOTE = "Calls every weekday. Snapshot links out the same day. Opened snapshots get a call within a day.";
 
-module.exports = { PLAYS, KEEP, WAYS, wayFor, checkTitle, OVERVIEW, MESSAGE, CHANNELS, LINE, FOUNDERS, WEEK_PLAN, NOTE };
+module.exports = { PLAYS, KEEP, WAYS, wayFor, checkTitle, OVERVIEW, MESSAGE, CHANNELS, MOTIONS, LENSES, FUNNEL, LINE, FOUNDERS, WEEK_PLAN, NOTE };

@@ -46,6 +46,8 @@ function matchSnapshots(snapshots = [], { facilities = [], contacts = [] } = {})
       (s.company && byName.get(norm(s.company))) ||
       null;
     return {
+      // A lead: they saved it with their email on the calculator. Opened: someone opened the link.
+      kind: s.views > 0 ? "opened" : "lead",
       code: s.code,
       link: `https://wisershifts.com/savings/${s.code}`,
       company: s.company || "",

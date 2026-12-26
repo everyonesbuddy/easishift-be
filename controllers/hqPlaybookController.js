@@ -15,7 +15,7 @@ const blog = require("../utils/hq/blog");
 const { lastWeeks } = require("../utils/hq/weeks");
 
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
-const FIELDS = ["order", "title", "channel", "audience", "who", "goal", "when", "steps", "scripts", "volume", "weeklyTarget", "targetUnit", "countsFrom", "measure", "active", "followUps"];
+const FIELDS = ["order", "title", "motion", "cost", "warmth", "reaches", "channel", "audience", "who", "goal", "when", "steps", "scripts", "volume", "weeklyTarget", "targetUnit", "countsFrom", "measure", "active", "followUps"];
 const pick = (b) => {
   const out = Object.fromEntries(FIELDS.filter((f) => b?.[f] !== undefined).map((f) => [f, b[f]]));
   // Follow-up days: whole days after the first email, in order ("4, 9" or [4, 9]).
@@ -26,7 +26,7 @@ const pick = (b) => {
   return out;
 };
 
-const SEED_VERSION = 36;
+const SEED_VERSION = 38;
 // What we say to each buyer (on each buyer in the playbook).
 const MESSAGE_FIELDS = ["promise", "pains", "proof", "angles", "cta", "avoid"];
 
@@ -58,7 +58,7 @@ async function runSeed() {
 }
 
 /**
- * Version 36: the focused playbook. Plays we keep are updated in place (their
+ * Version 36 to 38: the focused playbook (37 adds motions, Klaviyo and customer check-ins; 38 tags each play free or paid, cold or warm, new or existing). Plays we keep are updated in place (their
  * call history and follow-ups carry on) or added; every other play is
  * archived (off and out of the menus, history kept). The overview, message,
  * channels and week are replaced; buyers stay as edited.
@@ -141,7 +141,7 @@ exports.getPlaybook = async (req, res, next) => {
     const scores = new Map((await scoreboard(plays, weeks)).map((s) => [s.playId, s.weeks]));
     res.json({
       weeks: weeks.map((w) => w.key),
-      meta: { overview: focus.OVERVIEW, message: focus.MESSAGE, channels: focus.CHANNELS, founders: focus.FOUNDERS, week: focus.WEEK_PLAN, note: focus.NOTE, ...(meta?.data || {}) },
+      meta: { overview: focus.OVERVIEW, message: focus.MESSAGE, channels: focus.CHANNELS, founders: focus.FOUNDERS, week: focus.WEEK_PLAN, note: focus.NOTE, ...(meta?.data || {}), motions: focus.MOTIONS, lenses: focus.LENSES, funnel: focus.FUNNEL },
       plays: plays.map((p) => ({ ...p, done: scores.get(String(p._id)) || [0, 0, 0, 0] })),
     });
   } catch (err) {

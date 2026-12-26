@@ -20,6 +20,12 @@ const hqPlaybookPlaySchema = new mongoose.Schema(
     order: { type: Number, default: 0 },
     seedKey: { type: String, default: null },
     title: { type: String, required: true, trim: true },
+    // Which motion it belongs to: we reach out, they come to us, or customers.
+    motion: { type: String, enum: ["outbound", "inbound", "customers", ""], default: "" },
+    // The other ways to sort it: free or paid, cold or warm, new prospects or existing customers.
+    cost: { type: String, enum: ["free", "paid", ""], default: "" },
+    warmth: { type: String, enum: ["cold", "warm", ""], default: "" },
+    reaches: { type: String, enum: ["new", "existing", ""], default: "" },
     channel: { type: String, enum: ["calls", "email", "linkedin", "newsletter", "youtube", "blog", "facebook", "search", "other"], default: "other" },
     audience: { type: [String], default: [] }, // scheduler | director | operator
     who: { type: String, default: "" },

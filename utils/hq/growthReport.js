@@ -15,8 +15,9 @@
  *    staff took (call-outs refilled, pickups) only when there are any
  *  - an estimate in dollars only where the data supports one (the overtime
  *    premium they no longer pay), labeled as an estimate
- * Talking points use only numbers that are there. What they could do next
- * (features they don't use yet) is a note for us, never printed. No names.
+ * It's a sales piece for the group: only numbers that clear a bar are shown
+ * (sellSignals); weak numbers become watch-outs, and what they could do
+ * next becomes next wins, both for us and never printed. No names.
  */
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -170,28 +171,82 @@ const SHORT = {
 const shortName = (n) => SHORT[n] || n.toLowerCase();
 const listNames = (names) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
-/** Sentences for the call or the email, from the numbers that are there (no zeros, no guesses). */
-function talkingPoints(b) {
-  const out = [];
+/**
+ * The selling points: only numbers that make a group want it, each with a
+ * bar it has to clear. Anything that doesn't clear it isn't shown; the
+ * weak ones become watch-outs for us (never printed). Works for any
+ * building: a signal with no data simply isn't there.
+ */
+function sellSignals(b) {
+  const signals = [];
+  const watchOuts = [];
   const s = b.since;
   const on = b.departmentsOn;
-  if (on?.names.length) out.push(`At ${b.name}, the ${listNames(on.names.map(shortName))} ${on.names.length === 1 ? "team runs its" : "teams run their"} schedules in WiserShifts (${on.people} staff).`);
-  if (s && s.overtime.last < s.overtime.first) out.push(`Overtime at ${b.name} went from about ${s.overtime.first} hours a week in their first month on WiserShifts to ${s.overtime.last} now.`);
-  if (b.estimate.overtimePremiumYear > 0) out.push(`That's roughly ${usd(b.estimate.overtimePremiumYear)} a year in overtime premium alone (an estimate at $${b.estimate.pay} an hour).`);
-  if (s && s.coverage.first !== null && s.coverage.last !== null && s.coverage.last > s.coverage.first) out.push(`Shifts covered went from ${s.coverage.first}% to ${s.coverage.last}% of what they need.`);
-  const absences = s ? { first: s.callOuts.first + s.noShows.first, last: s.callOuts.last + s.noShows.last } : null;
-  if (absences && absences.last < absences.first) out.push(`Call-outs and no-shows went from about ${round(absences.first, 1)} a week to ${round(absences.last, 1)}.`);
-  if (b.scheduling.leadDays !== null && b.scheduling.leadDays >= 3) out.push(`Schedules go out about ${b.scheduling.leadDays} days before the week starts.`);
-  if (on?.people && on.seenThisWeek) out.push(`${on.seenThisWeek} of the ${on.people} staff in those departments opened WiserShifts this week.`);
-  else if (b.team?.people && b.team.seenThisWeek) out.push(`${b.team.seenThisWeek} of their ${b.team.people} staff opened WiserShifts this week.`);
-  if (b.handled.timeOff + b.handled.swaps > 0) {
-    const bits = [b.handled.timeOff ? `${b.handled.timeOff} time-off requests` : "", b.handled.swaps ? `${b.handled.swaps} shift swaps` : ""].filter(Boolean).join(" and ");
-    out.push(`${bits} were handled in the app, not by phone or paper.`);
+  const pct = (a, z) => Math.round(((a - z) / a) * 100);
+
+  if (on?.names.length) {
+    signals.push({
+      key: "departments",
+      label: "Running on WiserShifts",
+      value: on.names.map((n) => SHORT[n] || n).map((n) => n[0].toUpperCase() + n.slice(1)).join(", "),
+      note: `${on.people} staff`,
+      sentence: `At ${b.name}, the ${listNames(on.names.map(shortName))} ${on.names.length === 1 ? "team runs its" : "teams run their"} schedules in WiserShifts (${on.people} staff).`,
+    });
   }
-  if (b.openShifts.ownTeamShifts > 0) out.push(`Their own staff picked up ${b.openShifts.ownTeamShifts} open shifts (${b.openShifts.ownTeamHours} hours) through WiserShifts.`);
-  if (b.openShifts.filled > 0 && b.openShifts.medianMinutes !== null) out.push(`Call-outs were refilled by their own team in a median of ${b.openShifts.medianMinutes} minutes.`);
-  return out;
+  const hours = b.scheduling.hoursPerWeek;
+  if (hours >= 100) {
+    const year = Math.round((hours * 52) / 100) * 100;
+    signals.push({ key: "scale", label: "Hours scheduled a week", value: hours.toLocaleString("en-US"), note: `about ${year.toLocaleString("en-US")} a year`, sentence: `WiserShifts schedules about ${hours.toLocaleString("en-US")} hours of shifts a week at ${b.name}, about ${year.toLocaleString("en-US")} a year.` });
+  }
+  if (b.weeksLive >= 8 && b.weeksWithSchedule >= b.weeksLive * 0.75) {
+    signals.push({ key: "steady", label: "Scheduling in it", value: `${b.weeksWithSchedule} weeks`, note: "week after week since they started", sentence: `They've built their schedule in WiserShifts ${b.weeksWithSchedule} weeks running since they started.` });
+  }
+  if (s && s.overtime.first > 0) {
+    if (s.overtime.last <= s.overtime.first * 0.9) {
+      signals.push({ key: "overtime", label: "Overtime a week", value: `${s.overtime.first} → ${s.overtime.last} h`, note: `${pct(s.overtime.first, s.overtime.last)}% less than their first month`, sentence: `Overtime at ${b.name} went from about ${s.overtime.first} hours a week in their first month on WiserShifts to ${s.overtime.last} now.` });
+      if (b.estimate.overtimePremiumYear > 0) {
+        signals.push({
+          key: "premium",
+          label: "Overtime premium saved",
+          value: `${usd(b.estimate.overtimePremiumYear)}/yr`,
+          note: `estimate: ${b.estimate.overtimeHoursDrop} fewer hours a week × the half-time premium${b.estimate.payFromWorkspace ? "" : ` at $${b.estimate.pay}/h`}`,
+          sentence: `That's roughly ${usd(b.estimate.overtimePremiumYear)} a year in overtime premium alone (an estimate).`,
+        });
+      }
+    } else if (s.overtime.last > s.overtime.first) watchOuts.push(`Overtime is up since their first month (${s.overtime.first} → ${s.overtime.last} hours a week).`);
+  }
+  if (s && s.coverage.first !== null && s.coverage.last !== null) {
+    if (s.coverage.last - s.coverage.first >= 3) signals.push({ key: "coverage", label: "Shifts covered", value: `${s.coverage.first}% → ${s.coverage.last}%`, note: "of the hours they need", sentence: `Shifts covered went from ${s.coverage.first}% to ${s.coverage.last}% of what they need.` });
+  }
+  if (b.scheduling.coverage !== null && b.scheduling.coverage < 85) watchOuts.push(`Lately shifts are covered at ${b.scheduling.coverage}% of what they need. Check their staffing needs are set right before quoting coverage.`);
+  if (s) {
+    const first = s.callOuts.first + s.noShows.first;
+    const last = s.callOuts.last + s.noShows.last;
+    if (first > 0 && last <= first * 0.8) signals.push({ key: "absences", label: "Call-outs and no-shows a week", value: `${round(first, 1)} → ${round(last, 1)}`, sentence: `Call-outs and no-shows went from about ${round(first, 1)} a week to ${round(last, 1)}.` });
+    else if (last > first) watchOuts.push(`Call-outs and no-shows logged went from ${round(first, 1)} to ${round(last, 1)} a week. Often that's just them starting to log call-outs in WiserShifts; don't quote it.`);
+  }
+  const lead = b.scheduling.leadDays;
+  if (lead !== null && lead >= 3) signals.push({ key: "lead", label: "Schedules go out", value: `${lead} days ahead`, sentence: `Schedules go out about ${lead} days before the week starts.` });
+  else if (lead !== null) watchOuts.push(`Schedules go out ${lead < 0 ? `${-lead} days after the week starts` : `${lead} days ahead`} (median). Help them publish earlier; it's a selling point once it's a week.`);
+  if (on?.people >= 5) {
+    const share = on.seenThisWeek / on.people;
+    if (share >= 0.5) signals.push({ key: "adoption", label: "Staff using it", value: `${on.seenThisWeek} of ${on.people}`, note: "opened it this week", sentence: `${on.seenThisWeek} of the ${on.people} staff on it opened WiserShifts this week.` });
+    else watchOuts.push(`Only ${on.seenThisWeek} of ${on.people} staff in the departments on it opened WiserShifts this week.`);
+  }
+  const handled = b.handled.timeOff + b.handled.swaps;
+  if (handled >= 5) {
+    const bits = [b.handled.timeOff ? `${b.handled.timeOff} time-off requests` : "", b.handled.swaps ? `${b.handled.swaps} shift swaps` : ""].filter(Boolean).join(" and ");
+    signals.push({ key: "handled", label: "Handled in the app", value: String(handled), note: bits, sentence: `${bits} were handled in the app, not by phone or paper.` });
+  } else watchOuts.push("Time-off requests and swaps aren't going through the app yet.");
+  if (b.openShifts.ownTeamShifts >= 3) {
+    signals.push({ key: "openShifts", label: "Open shifts their own staff took", value: String(b.openShifts.ownTeamShifts), note: `${b.openShifts.ownTeamHours} hours`, sentence: `Their own staff picked up ${b.openShifts.ownTeamShifts} open shifts (${b.openShifts.ownTeamHours} hours) through WiserShifts.` });
+    if (b.openShifts.medianMinutes !== null && b.openShifts.medianMinutes <= 120) signals.push({ key: "fillTime", label: "Call-out to filled", value: `${b.openShifts.medianMinutes} min`, note: "median", sentence: `Call-outs were refilled by their own team in a median of ${b.openShifts.medianMinutes} minutes.` });
+  }
+  return { signals, watchOuts };
 }
+
+/** The sentences to say, from the selling points. */
+const talkingPoints = (b) => sellSignals(b).signals.map((x) => x.sentence);
 
 /** What this building could do next, for us (never printed). */
 function nextWins(b) {
@@ -228,16 +283,20 @@ function buildGrowthReport({ group, buildings = [], using = [], weeks = 8, now =
       nextDate: f.nextDate || null,
       placeholder: Boolean(f.placeholder),
     }));
-  const premiums = numbers.map((b) => b.estimate.overtimePremiumYear).filter((n) => n > 0);
+  // Projection only from a building whose overtime drop is a selling point.
+  const premiums = numbers.filter((b) => sellSignals(b).signals.some((x) => x.key === "premium")).map((b) => b.estimate.overtimePremiumYear);
   const perBuildingYear = premiums.length ? premiums.reduce((a, b) => a + b, 0) / premiums.length : null;
   return {
     group: { id: String(group._id), name: group.name },
     weeks,
     generatedAt: now,
-    using: numbers.map((b) => ({ ...b, points: talkingPoints(b), nextWins: nextWins(b) })),
+    using: numbers.map((b) => {
+      const { signals, watchOuts } = sellSignals(b);
+      return { ...b, signals, points: signals.map((x) => x.sentence), watchOuts, nextWins: nextWins(b) };
+    }),
     rest,
     projection: perBuildingYear && rest.length ? { perBuildingYear: round(perBuildingYear), buildings: rest.length, groupYear: round(perBuildingYear * rest.length) } : null,
   };
 }
 
-module.exports = { buildGrowthReport, buildingNumbers, talkingPoints, nextWins };
+module.exports = { buildGrowthReport, buildingNumbers, sellSignals, talkingPoints, nextWins };

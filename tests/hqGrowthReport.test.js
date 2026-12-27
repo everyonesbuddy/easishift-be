@@ -67,16 +67,18 @@ test("the report says what they do, leaves out what they don't, and notes the ne
   const b = r.using[0];
   const text = b.points.join(" ");
   assert.match(text, /Overtime at Silver Comet went from about 69 hours a week in their first month on WiserShifts to 49 now/);
-  assert.match(text, /\$9,400 a year in overtime premium alone \(an estimate/);
+  assert.match(text, /\$9,400 a year in overtime premium alone \(an estimate\)/);
   assert.match(text, /Call-outs and no-shows went from about 11 a week to 7/);
   assert.match(text, /Schedules go out about 7 days before/);
   assert.match(text, /At Silver Comet, the dining and resident experience teams run their schedules in WiserShifts \(46 staff\)/);
-  assert.match(text, /15 of the 46 staff in those departments opened WiserShifts this week/);
+  // Under half of the staff on it opened it this week: not a selling point, a watch-out.
+  assert.doesNotMatch(text, /15 of the 46/);
+  assert.ok(b.watchOuts.some((w) => /Only 15 of 46/.test(w)));
   assert.ok(b.nextWins.some((w) => /^Care and nursing \(45 people: Resident Aide, Care Partner, Med Tech\) are loaded but not scheduled.*biggest win.*add numbers first/.test(w)));
   assert.ok(!b.nextWins.some((w) => /Management and admin/.test(w)));
   assert.ok(b.nextWins.some((w) => /2 staff in the departments using it can't get texts/.test(w)));
   assert.ok(b.nextWins.some((w) => /14 staff in the departments using it have never opened/.test(w)));
-  assert.match(text, /2 time-off requests and 1 shift swaps were handled in the app/);
+  assert.doesNotMatch(text, /time-off requests/); // 3 is too few to sell
   assert.doesNotMatch(text, /picked up 0|NaN|undefined/);
   assert.ok(b.nextWins.some((w) => /isn't sending call-outs/.test(w)));
   assert.ok(b.nextWins.some((w) => /No pay rates/.test(w)));
@@ -110,4 +112,33 @@ test("too new for a comparison: no first-month numbers, and it says so", () => {
   assert.equal(r.using[0].estimate.overtimePremiumYear, 0);
   assert.equal(r.projection, null);
   assert.ok(r.using[0].nextWins.some((w) => /under 8 weeks/.test(w)));
+});
+
+test("Silver Comet's real numbers: only the selling points show; the weak ones become watch-outs", () => {
+  const { sellSignals } = require("../utils/hq/growthReport");
+  const b = {
+    name: "Silver Comet",
+    weeksLive: 30,
+    weeksWithSchedule: 29,
+    since: { overtime: { first: 66, last: 49 }, coverage: { first: 76, last: 79 }, callOuts: { first: 0, last: 2 }, noShows: { first: 0, last: 0.3 } },
+    scheduling: { hoursPerWeek: 671, leadDays: -3, coverage: 63, weeksPublished: 6 },
+    departmentsOn: { names: ["Dining and culinary", "Resident experience and front desk"], people: 39, seenThisWeek: 15 },
+    handled: { timeOff: 0, swaps: 0 },
+    openShifts: { ownTeamShifts: 0, ownTeamHours: 0, medianMinutes: null },
+    estimate: { overtimePremiumYear: 7956, overtimeHoursDrop: 17, pay: 18, payFromWorkspace: false },
+  };
+  const { signals, watchOuts } = sellSignals(b);
+  assert.deepEqual(signals.map((x) => x.key), ["departments", "scale", "steady", "overtime", "premium", "coverage"]);
+  const say = signals.map((x) => x.sentence).join(" ");
+  assert.match(say, /dining and resident experience teams run their schedules/);
+  assert.match(say, /about 671 hours of shifts a week at Silver Comet, about 34,900 a year/);
+  assert.match(say, /29 weeks running/);
+  assert.match(say, /66 hours a week in their first month on WiserShifts to 49 now/);
+  assert.doesNotMatch(say, /-3|0 time-off|2\.3|63%|15 of/);
+  const notes = watchOuts.join(" ");
+  assert.match(notes, /3 days after the week starts/);
+  assert.match(notes, /from 0 to 2\.3 a week/);
+  assert.match(notes, /covered at 63%/);
+  assert.match(notes, /Only 15 of 39/);
+  assert.match(notes, /aren't going through the app yet/);
 });
